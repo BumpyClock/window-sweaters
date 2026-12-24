@@ -77,6 +77,13 @@ CornerEligibility Eligibility(const NativeCornerFacts& facts) noexcept {
         return CornerEligibility::StandardFrame;
     return CornerEligibility::HintOnly;
 }
+
+enum class CornerPreferenceRead { Present, CapabilityAbsent, Failed };
+
+CornerPreferenceRead ClassifyCornerPreferenceRead(HRESULT hr) noexcept {
+    if (hr == E_INVALIDARG || hr == E_NOTIMPL) return CornerPreferenceRead::CapabilityAbsent;
+    return FAILED(hr) ? CornerPreferenceRead::Failed : CornerPreferenceRead::Present;
+}
 }
 
 WindowQuery QueryWindowGeometry(HWND window) noexcept {
@@ -116,10 +123,11 @@ WindowQuery QueryWindowGeometry(HWND window) noexcept {
     DWM_WINDOW_CORNER_PREFERENCE nativePreference{};
     const HRESULT preferenceResult = DwmGetWindowAttribute(window, DWMWA_WINDOW_CORNER_PREFERENCE,
         &nativePreference, sizeof(nativePreference));
+    const auto preferenceRead = ClassifyCornerPreferenceRead(preferenceResult);
     CornerPreference preference{};
-    if (preferenceResult == E_INVALIDARG || preferenceResult == E_NOTIMPL) {
+    if (preferenceRead == CornerPreferenceRead::CapabilityAbsent) {
         preference = CornerPreference::Unsupported;
-    } else if (FAILED(preferenceResult)) {
+    } else if (preferenceRead == CornerPreferenceRead::Failed) {
         return QueryFailure{QueryStatus::CornerPreferenceFailed, preferenceResult};
     } else {
         switch (nativePreference) {
@@ -147,8 +155,7 @@ WindowQuery QueryWindowGeometry(HWND window) noexcept {
     DWM_WINDOW_CORNER_PREFERENCE finalPreference{};
     const HRESULT finalPreferenceResult = DwmGetWindowAttribute(window, DWMWA_WINDOW_CORNER_PREFERENCE,
         &finalPreference, sizeof(finalPreference));
-    if (FAILED(finalPreferenceResult) && finalPreferenceResult != E_INVALIDARG
-        && finalPreferenceResult != E_NOTIMPL)
+    if (ClassifyCornerPreferenceRead(finalPreferenceResult) == CornerPreferenceRead::Failed)
         return QueryFailure{QueryStatus::CornerPreferenceFailed, finalPreferenceResult};
     const auto finalAwareness = GetWindowDpiAwarenessContext(window);
     if (!finalAwareness) return QueryFailure{QueryStatus::InvalidWindow};
