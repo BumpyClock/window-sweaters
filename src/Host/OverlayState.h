@@ -39,12 +39,6 @@ struct OverlayState {
         return !appliedRect || appliedRect->Width() != pendingRect.Width()
             || appliedRect->Height() != pendingRect.Height();
     }
-
-    std::optional<tracking::PhysicalRect> GeometryUpdate(bool settled) const noexcept {
-        if (excluded || (!settled && NeedsDraw())
-            || (appliedRect && *appliedRect == pendingRect)) return std::nullopt;
-        return pendingRect;
-    }
 };
 
 int RunHostContractTests();

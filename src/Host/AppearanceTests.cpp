@@ -8,7 +8,6 @@
 #include <windows.h>
 #include <objbase.h>
 
-#ifdef WS_HOST_BY_APP_ADAPTER_TESTS
 namespace {
 using namespace window_sweaters;
 std::size_t adapterChecks{};
@@ -285,7 +284,7 @@ void ResolverBoundaryAndFinishing() {
     settings.global_pattern = colorways::ZigzagPattern{};
     tile = host::MakeByAppAppearance(configuration, colorways::ResolveAppearance(&chrome, settings, {}, roots));
     Check(tile.chart && tile.chart->semanticId == "automatic-zigzag" &&
-          tile.baseArgb == 0xfff4f0e6u && tile.chart->argbCells[0] == colorways::ZigzagContrast(tile.baseArgb),
+          tile.baseArgb == 0xfff4f0e6u && tile.chart->argbCells[0] == icon_yarn::ZigzagContrast(tile.baseArgb),
         "Shared Zigzag adapts the winning authored provisional base with derived contrast");
     rules[0].pattern = colorways::PersonalChart{"valid-but-no-asset-adapter", 1};
     Rejected([&] { (void)host::MakeByAppAppearance(configuration, colorways::ResolveAppearance(&chrome, {}, rules, roots)); });
@@ -305,7 +304,7 @@ void ResolverBoundaryAndFinishing() {
     std::array<colorways::PersonalRule, 1> personal{{{unknown, {{0xff112233u}, {}}, {}}}};
     tile = host::MakeAppearance(shared, unknown, roots, sample, personal);
     Check(tile.baseArgb == 0xff112233u && tile.chart->semanticId == "automatic-zigzag" &&
-        tile.chart->argbCells[0] == colorways::ZigzagContrast(0xff112233u),
+        tile.chart->argbCells[0] == icon_yarn::ZigzagContrast(0xff112233u),
         "Runtime adapter resolver seam keeps personal base precedence and derives shared contrast from that winning base");
     personal[0].colors.contrast_argb = 0xffaabbccu;
     tile = host::MakeAppearance(shared, unknown, roots, sample, personal);
@@ -414,7 +413,7 @@ void BaseOverride() {
         if ((cell >> 24) >= 128 && std::find(motifYarns.begin(), motifYarns.end(), cell) == motifYarns.end()) motifYarns.push_back(cell);
     Check(Generated(motif) && tile.chart->semanticId == "generated-19088743~base-e86aa0" &&
           AdaptedFrom(motif, tile, 0xffe86aa0u) && motifYarns.size() == 2 && motifYarns[0] != motifYarns[1] &&
-          std::find(motifYarns.begin(), motifYarns.end(), colorways::ZigzagContrast(0xffe86aa0u)) == motifYarns.end(),
+          std::find(motifYarns.begin(), motifYarns.end(), icon_yarn::ZigzagContrast(0xffe86aa0u)) == motifYarns.end(),
         "An icon-seeded motif keeps two distinct yarns adapted to the override base");
     const auto fallback = host::MakeAppearance(ByAppConfiguration(), unknown, roots);
     tile = host::MakeAppearance(configuration, unknown, roots);
@@ -425,7 +424,7 @@ void BaseOverride() {
     shared.design_selection = contracts::DesignSelection::shared_zigzag;
     shared.base_override_argb = 0xff1b2a49u;
     tile = host::MakeAppearance(shared, chrome, roots, colorways::AutomaticAppearance{0xff769cc0u, 0xfff6f0deu, 0xffedae49u, 7, {}});
-    Check(tile.baseArgb == 0xff1b2a49u && tile.chart->argbCells[0] == colorways::ZigzagContrast(0xff1b2a49u) &&
+    Check(tile.baseArgb == 0xff1b2a49u && tile.chart->argbCells[0] == icon_yarn::ZigzagContrast(0xff1b2a49u) &&
           tile.chart->argbCells[1] == 0, "Shared Zigzag uses the override base and its zigzag contrast");
 
     colorways::ResolverSettings settings;
@@ -484,7 +483,6 @@ void TargetTileKeys() {
     Check(cache.Get(changed) != first, "Gauge change invalidates authored tile key");
 }
 }
-#endif
 
 int main() {
     const auto apartment = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -558,7 +556,6 @@ int main() {
             throw std::runtime_error("Identity-free Host placeholder remains distinct from labelled Settings example");
         std::printf("PASS: %zu Host/Settings production appearance pixel-parity cases (%zu catalogue, six stitch/material); identity-free Host placeholder is explicit\n",
             checks, designs::ws_design_theme_count());
-#ifdef WS_HOST_BY_APP_ADAPTER_TESTS
         ManualIdentityIndependence();
         KnownOwners();
         NormalizationAndFallback();
@@ -567,7 +564,6 @@ int main() {
         BaseOverride();
         std::printf("PASS: %zu identity-aware Host adapter checks (18 required original owner fixtures, %zu optional extensions); native two-app desktop demonstration is a separate gate\n",
             adapterChecks, optionalOwnerFixtures);
-#endif
         CoUninitialize();
         return 0;
     } catch (const std::exception& error) {
