@@ -107,7 +107,6 @@ struct ConfigurationHost::Impl {
     HostStatus status;
     std::filesystem::path directory, settings_image;
     bool test_exe = false;
-    // Declaration order also releases the server before either ownership handle.
     Handle directory_handle, writer_lock;
     std::unique_ptr<configuration::ConfigurationServer> server;
     contracts::Configuration stopped_snapshot;
