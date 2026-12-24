@@ -49,9 +49,9 @@ std::array<knitting::RasterImage, 4> ReferenceStrips(const rendering::KnitPerime
         const auto width = static_cast<int>(strip.width), height = static_cast<int>(strip.height);
         if (!ws_knit_shade_ring_relief(&ring, p.originX, p.originY, p.scale, strip.pixels.data(),
                 width, height, heights.pixels.data(), p.relief) ||
-            !ws_knit_fray_ring(&ring, static_cast<int>(side), ws_knit_fray_depth(p.band), p.pitch, p.phase,
+            !ws_knit_fray_ring(&ring, static_cast<ws_knit_side>(side), ws_knit_fray_depth(p.band), p.pitch, p.phase,
                 p.originX, p.originY, p.scale, strip.pixels.data(), width, height) ||
-            !ws_knit_ring_drop_shadow(&ring, static_cast<int>(side), p.band, p.originX, p.originY, p.scale,
+            !ws_knit_ring_drop_shadow(&ring, static_cast<ws_knit_side>(side), p.band, p.originX, p.originY, p.scale,
                 strip.pixels.data(), width, height))
             throw std::invalid_argument("Invalid reference border shading");
     }

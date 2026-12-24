@@ -296,7 +296,7 @@ void DropShadowContracts(const RasterImage& desktop, std::uint32_t m, float scal
     std::array<std::vector<std::uint32_t>, 4> sides;
     for (int side = 0; side < 4; ++side) {
         sides[side].assign(static_cast<std::size_t>(bw) * bh, 0u);
-        Require(ws_knit_ring_drop_shadow(&ring, side, 10.f, -6.f, -6.f, 1.f, sides[side].data(), bw, bh) == 1,
+        Require(ws_knit_ring_drop_shadow(&ring, static_cast<ws_knit_side>(side), 10.f, -6.f, -6.f, 1.f, sides[side].data(), bw, bh) == 1,
             "Drop shadow accepts each side");
     }
     bool partition = true, hole = true, any = false;
@@ -312,11 +312,11 @@ void DropShadowContracts(const RasterImage& desktop, std::uint32_t m, float scal
     Require(partition && any, "Mitre partition: each shadow pixel has exactly one owning side");
     Require(hole, "Drop shadow never enters the inner band or window hole");
     std::vector<std::uint32_t> opaque(static_cast<std::size_t>(bw) * bh, 0xff112233u);
-    Require(ws_knit_ring_drop_shadow(&ring, 2, 10.f, -6.f, -6.f, 1.f, opaque.data(), bw, bh) == 1
+    Require(ws_knit_ring_drop_shadow(&ring, ws_knit_side_bottom, 10.f, -6.f, -6.f, 1.f, opaque.data(), bw, bh) == 1
         && std::all_of(opaque.begin(), opaque.end(), [](auto p) { return p == 0xff112233u; }),
         "Shadow composites under opaque yarn without changing it");
-    Require(ws_knit_ring_drop_shadow(&ring, 4, 10.f, 0.f, 0.f, 1.f, opaque.data(), bw, bh) == 0
-        && ws_knit_ring_drop_shadow(&ring, 0, 0.f, 0.f, 0.f, 1.f, opaque.data(), bw, bh) == 0,
+    Require(ws_knit_ring_drop_shadow(&ring, ws_knit_side_count, 10.f, 0.f, 0.f, 1.f, opaque.data(), bw, bh) == 0
+        && ws_knit_ring_drop_shadow(&ring, ws_knit_side_top, 0.f, 0.f, 0.f, 1.f, opaque.data(), bw, bh) == 0,
         "Drop shadow rejects invalid side and band");
 }
 
