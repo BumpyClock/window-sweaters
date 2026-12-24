@@ -59,6 +59,9 @@ tests/**/.run-*/
 probe-results/
 TestResults/
 
+# Python bytecode
+__pycache__/
+
 # Local signing material
 *.pfx
 *.p12
