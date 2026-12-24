@@ -33,7 +33,8 @@ rejects isolated directories that overlap the user's profile, and it reports the
 resolved directory when another process already owns it.
 
 `ConfigurationStore` owns the committed configuration of that directory. Borders,
-tray and Settings share one store in one process. All members are thread-safe:
+tray and Settings share one store in one process. Any thread can use them,
+but only the owner stops or destroys the store:
 
 - `Submit(edit)` queues a `ConfigurationEdit` and returns a future. One worker
   applies edits in order, writes the file, and only then publishes the commit.

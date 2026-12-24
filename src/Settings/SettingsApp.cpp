@@ -544,7 +544,7 @@ struct SettingsWindow : implements<SettingsWindow,Windows::Foundation::IInspecta
         return item?to_string(unbox_value<hstring>(item.as<ComboBoxItem>().Tag())):"";
     }
     void ChangeImport(contracts::ImportMutation mutation) {
-        if (closed_) return;
+        if (closed_ || presentation_failed_) return;
         if (pending_chart_) {
             import_status_.Text(L"Another import is still saving. Wait for it to finish, then try again."); return;
         }
@@ -932,7 +932,8 @@ struct SettingsWindow : implements<SettingsWindow,Windows::Foundation::IInspecta
         StartupDiagnostic(presentation_stage_,code,message);
         presentation_failed_=true; updating_apps_=false;
         try {
-            EnableApps(false); EnableControls(false);
+            EnableApps(false); EnableControls(false); EnableImports(false);
+            startup_toggle_.IsEnabled(false); reset_.IsEnabled(false);
             auto text=L"Settings hit a problem · HRESULT "+to_hstring(static_cast<std::uint32_t>(code))+
                 L" · Close and reopen this window to try again. Details are in settings-startup.log.";
             apps_status_.Text(text); status_.Text(text);
@@ -977,7 +978,7 @@ struct SettingsWindow : implements<SettingsWindow,Windows::Foundation::IInspecta
             dialog.Content(box_value(L"A copy of the original file is kept. Appearance, width and pause return to their defaults."));
             dialog.PrimaryButtonText(L"Keep a copy and reset"); dialog.CloseButtonText(L"Cancel");
             dialog.DefaultButton(ContentDialogButton::Close);
-            if (co_await dialog.ShowAsync()==ContentDialogResult::Primary && !closed_) {
+            if (co_await dialog.ShowAsync()==ContentDialogResult::Primary && !closed_ && !presentation_failed_) {
                 session_.Submit(contracts::ResetEdit{});
                 Render();
             }
