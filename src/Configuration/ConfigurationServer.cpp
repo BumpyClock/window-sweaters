@@ -184,15 +184,18 @@ struct ConfigurationServer::Impl {
         if (request.server!=server) return {Status::wrong_instance,current.configuration};
         std::unique_lock lease_lock(mutex);
         bool local=request.client==local_client && request.client_lease==0;
-        ClientLease* lease=local?nullptr:FindLease(request);
-        if (!local && !lease) return {Status::client_expired,current.configuration};
-        if (lease) lease->last_used=++lease_clock;
+        auto highest=local_highest_committed;
+        if (!local) {
+            auto lease=FindLease(request);
+            if (!lease) return {Status::client_expired,current.configuration};
+            lease->last_used=++lease_clock;
+            highest=lease->highest_committed;
+        }
         auto wire=Encode(request);
         for (auto const& entry:deduplicated)
             if (entry.client==request.client && entry.lease==request.client_lease &&
                 entry.request_id==request.request_id)
                 return entry.wire==wire?entry.result:MutationResult{Status::invalid,current.configuration};
-        auto highest=local?local_highest_committed:lease->highest_committed;
         if (request.request_id<=highest)
             return {Status::duplicate_expired,current.configuration};
         if (request.configuration.revision!=current.configuration.revision)
