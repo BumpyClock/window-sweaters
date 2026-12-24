@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -64,7 +65,7 @@ Result<ParsedRules> ParseRules(std::string_view document);
 const Rule* LongestPrefix(const ParsedRules&, std::wstring_view verified_alias);
 
 struct Unmatched {};
-struct Ambiguous { std::vector<applications::AppIdentity> candidates; };
+struct Ambiguous { std::set<applications::AppIdentity> candidates; };
 struct Matched { applications::AppIdentity application; };
 using Match = std::variant<Unmatched, Ambiguous, Matched>;
 struct RuleResolution { Rule rule; Match match; };

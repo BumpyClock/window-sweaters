@@ -153,7 +153,7 @@ Result<std::vector<RuleResolution>> ResolveRules(
             Match match = Unmatched{};
             if (identities.size() == 1) match = Matched{*identities.begin()};
             else if (identities.size() > 1)
-                match = Ambiguous{{identities.begin(), identities.end()}};
+                match = Ambiguous{std::move(identities)};
             results.push_back({rule, std::move(match)});
         }
         return results;
@@ -174,8 +174,7 @@ Result<RuleImportPlan> PlanRuleImport(
                 const auto* matched = std::get_if<Matched>(&resolution.match);
                 const auto* ambiguous = std::get_if<Ambiguous>(&resolution.match);
                 const bool applies = (matched && matched->application == identity) ||
-                    (ambiguous && std::binary_search(
-                        ambiguous->candidates.begin(), ambiguous->candidates.end(), identity));
+                    (ambiguous && ambiguous->candidates.contains(identity));
                 if (applies && (!winner ||
                     resolution.rule.original_prefix.size() > winner->rule.original_prefix.size()))
                     winner = &resolution;
