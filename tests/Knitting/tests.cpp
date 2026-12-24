@@ -766,11 +766,11 @@ void ChartContracts() {
         && rib->image.pixels != garter->image.pixels, "Three plain styles produce distinct real stitch geometry");
     RecordedPath ribPath, garterPath;
     auto gauge = ws_knit_default_gauge();
-    Require(ws_knit_emit_plain(&gauge, &rib->layout, 1, ribPath.Writer())
+    Require(ws_knit_emit_plain(&gauge, &rib->layout, ws_knit_stitch_rib, ribPath.Writer())
         && ribPath.moves.size() == 12 && ribPath.curves.size() == 12
         && Near(ribPath.moves[2][0], 1.125f) && Near(ribPath.moves[3][0], 3.735f)
         && Near(ribPath.curves[2][3], 19.5f), "Pinned k1p1 rib column positions and full margins");
-    Require(ws_knit_emit_plain(&gauge, &garter->layout, 2, garterPath.Writer())
+    Require(ws_knit_emit_plain(&gauge, &garter->layout, ws_knit_stitch_garter, garterPath.Writer())
         && garterPath.moves.size() == 12 && garterPath.curves.size() == 288
         && Near(garterPath.curves[0][0], -3.9375f)
         && Near(garterPath.curves[0][1], -3.80397725f)

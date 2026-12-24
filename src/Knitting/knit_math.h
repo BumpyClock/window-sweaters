@@ -29,6 +29,11 @@ typedef struct ws_knit_path_writer {
     void (*quadratic)(void* context, float cx, float cy, float x, float y);
 } ws_knit_path_writer;
 
+typedef enum ws_knit_stitch {
+    ws_knit_stitch_stockinette = 0, ws_knit_stitch_rib = 1, ws_knit_stitch_garter = 2,
+    ws_knit_stitch_count = 3
+} ws_knit_stitch;
+
 ws_knit_gauge ws_knit_default_gauge(void);
 ws_knit_gauge ws_knit_raised_material(ws_knit_gauge gauge);
 int ws_knit_validate_gauge(const ws_knit_gauge* gauge);
@@ -39,7 +44,7 @@ float ws_knit_noise(int column, int row);
 int ws_knit_emit_stockinette(const ws_knit_gauge* gauge, const ws_knit_layout* layout,
                             int raised, ws_knit_path_writer writer);
 int ws_knit_emit_plain(const ws_knit_gauge* gauge, const ws_knit_layout* layout,
-                      int stitch, ws_knit_path_writer writer);
+                      ws_knit_stitch stitch, ws_knit_path_writer writer);
 int ws_knit_emit_cell(const ws_knit_gauge* gauge, const ws_knit_layout* layout,
                      int column, int row, ws_knit_path_writer writer);
 /* Height and colour buffers are bottom-up (upstream order); colours are little-endian opaque BGRA. */

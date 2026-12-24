@@ -89,6 +89,15 @@ struct PathWriter {
     }
 };
 
+ws_knit_stitch PlainStitch(Stitch stitch) {
+    switch (stitch) {
+    case Stitch::Stockinette: return ws_knit_stitch_stockinette;
+    case Stitch::Rib: return ws_knit_stitch_rib;
+    case Stitch::Garter: return ws_knit_stitch_garter;
+    }
+    throw std::invalid_argument("Invalid plain knit path");
+}
+
 }
 
 namespace detail {
@@ -131,7 +140,7 @@ RasterImage RasterizeTile(const TileSpec& spec, const ws_knit_layout& l,
         if (chartCells.empty()) {
             auto output = ws_knit_path_writer{&writer, PathWriter::Move, PathWriter::Quad};
             if (!(raised ? ws_knit_emit_stockinette(&material, &l, 1, output)
-                : ws_knit_emit_plain(&material, &l, static_cast<int>(spec.stitch), output)))
+                : ws_knit_emit_plain(&material, &l, PlainStitch(spec.stitch), output)))
                 throw std::invalid_argument("Invalid plain knit path");
         } else {
             for (const auto& cell : chartCells)
