@@ -96,11 +96,11 @@ void ShaderOnly(testing::Gpu& shader, const KnitPerimeter& perimeter, const std:
         lightingPixels += SignificantPixels(flat, tubeOnly);
         reliefPixels += SignificantPixels(tubeOnly, reference);
         const auto lit = reference;
-        Require(ws_knit_fray_ring(&ring, static_cast<int>(side), ws_knit_fray_depth(p.band), p.pitch, p.phase,
+        Require(ws_knit_fray_ring(&ring, static_cast<ws_knit_side>(side), ws_knit_fray_depth(p.band), p.pitch, p.phase,
             p.originX, p.originY, p.scale, reference.pixels.data(), width, height) != 0, "CPU fray reference");
         frayPixels += SignificantPixels(lit, reference);
         const auto frayed = reference;
-        Require(ws_knit_ring_drop_shadow(&ring, static_cast<int>(side), p.band, p.originX, p.originY, p.scale,
+        Require(ws_knit_ring_drop_shadow(&ring, static_cast<ws_knit_side>(side), p.band, p.originX, p.originY, p.scale,
             reference.pixels.data(), width, height) != 0, "CPU shadow reference");
         shadowPixels += SignificantPixels(frayed, reference);
         ComPtr<ID3D11ShaderResourceView> colourView, heightView;

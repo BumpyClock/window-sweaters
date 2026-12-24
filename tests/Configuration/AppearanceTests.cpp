@@ -187,15 +187,17 @@ void ProductionPreview() {
     PreviewViews views;
     settings::Preview worker([&](auto value){views.Add(std::move(value));});
     knitting::TileCache cache;
-    rendering::KnitFrameSpec frame; frame.widthDip=384; frame.heightDip=124;
+    constexpr float band_dip=16,frame_width_dip=384,frame_height_dip=124;
+    constexpr std::uint32_t image_width=432,image_height=172;
+    rendering::KnitFrameSpec frame; frame.widthDip=frame_width_dip; frame.heightDip=frame_height_dip;
     for (std::size_t i=0;i<designs::ws_design_theme_count();++i) {
         auto theme=designs::ws_design_theme_at(i);
-        auto value=Original(theme->id); value.border_width_dip=16; value.stitch_rows=6; value.yarn_argb=theme->base_argb;
+        auto value=Original(theme->id); value.border_width_dip=band_dip; value.stitch_rows=6; value.yarn_argb=theme->base_argb;
         auto generation=worker.Submit(value,NoImports()); auto result=views.Wait(generation);
-        Check(result->error.empty() && result->configuration==value && result->image.width==432 &&
-              result->image.height==172 && result->image.pixels.size()==432u*172u,
+        Check(result->error.empty() && result->configuration==value && result->image.width==image_width &&
+              result->image.height==image_height && result->image.pixels.size()==std::size_t{image_width}*image_height,
               "All original designs render into bounded native BGRA preview pixels on the MTA worker");
-        frame.bandDip=16;
+        frame.bandDip=band_dip;
         auto tile=settings::MakeAppearance(value); tile.rasterScale=2;
         rendering::GpuSnapshot snapshot;
         auto actual=snapshot.Render(rendering::KnitPreparation::PreparePerimeter(frame,tile,cache));

@@ -40,10 +40,9 @@
   <ItemGroup>
     <ClCompile Include="RenderQueueTests.cpp" />
     <ClCompile Include="..\..\src\Rendering\RenderQueue.cpp" />
-    <ClCompile Include="..\..\src\Rendering\KnitPreparation.cpp" />
-    <ClCompile Include="..\..\src\Knitting\KnitTile.cpp" />
-    <ClCompile Include="..\..\src\Knitting\Chart.cpp" />
-    <ClCompile Include="..\..\src\Knitting\knit_math.c"><CompileAs>CompileAsC</CompileAs></ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Knitting\WindowSweaters.Knitting.vcxproj"><Project>{8AF6ED34-F768-46D9-AB18-CA04FF28555C}</Project></ProjectReference>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

@@ -84,7 +84,7 @@ int ws_knit_shade_ring(const ws_knit_ring* k, float ox, float oy, float scale,
 
 float ws_knit_fray_depth(float band) { return band * 0.07f; }
 
-int ws_knit_fray_ring(const ws_knit_ring* k, int side, float depth, float pitch, float phase,
+int ws_knit_fray_ring(const ws_knit_ring* k, ws_knit_side side, float depth, float pitch, float phase,
                       float ox, float oy, float scale, uint32_t* p, int w, int h) {
     if (!k || !p || side < 0 || side > 3 || w <= 0 || h <= 0 || w > 32768 || h > 32768
         || !isfinite(depth) || !isfinite(pitch) || !isfinite(phase) || !isfinite(ox)
@@ -116,7 +116,7 @@ int ws_knit_fray_ring(const ws_knit_ring* k, int side, float depth, float pitch,
     return 1;
 }
 
-int ws_knit_ring_drop_shadow(const ws_knit_ring* k, int side, float band,
+int ws_knit_ring_drop_shadow(const ws_knit_ring* k, ws_knit_side side, float band,
                              float ox, float oy, float scale, uint32_t* p, int w, int h) {
     if (!k || !p || side < 0 || side > 3 || w <= 0 || h <= 0 || w > 32768 || h > 32768
         || !isfinite(band) || band <= 0.f || !isfinite(ox) || !isfinite(oy)

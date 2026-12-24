@@ -104,7 +104,7 @@ Result<ImportCandidate> PrepareImport(ImportPreferences const& committed,
         for (auto const& resolution:std::get<RuleImportPlan>(plan).resolutions) {
             RuleDiagnostic d;
             if (auto ambiguous=std::get_if<Ambiguous>(&resolution.match)) {
-                d.match=RuleMatch::ambiguous; d.candidates=ambiguous->candidates;
+                d.match=RuleMatch::ambiguous; d.candidates.assign(ambiguous->candidates.begin(),ambiguous->candidates.end());
             } else if (auto matched=std::get_if<Matched>(&resolution.match)) {
                 d.match=RuleMatch::matched; d.candidates.push_back(matched->application);
             }
