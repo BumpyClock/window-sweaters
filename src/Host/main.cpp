@@ -546,8 +546,7 @@ public:
             << ", \"visibility_overlay_moves\": " << visibilityStats.overlayMoves << ", \"visibility_error\": " << visibilityStats.lastQueryError << ",\n"
             << "  \"visibility_policy_revision\": " << (visibility_ ? visibility_->Snapshot().Revision() : 0)
             << ", \"visibility_policy_reason\": " << (visibility_ ? static_cast<unsigned>(visibility_->Snapshot().Reason()) : 0)
-            << ", \"visibility_authorized\": " << (entry && entry->visibilityToken &&
-                entry->visibility.CanPublish(VisibilityPolicy(), *entry->visibilityToken) ? "true" : "false") << ",\n"
+            << ", \"visibility_authorized\": " << (entry && MayPublish(*entry) ? "true" : "false") << ",\n"
             << "  \"gpu_uploads\": " << counters_.uploads << ", \"render_errors\": " << counters_.renderErrors << ", \"stale_results\": " << counters_.staleResults << ",\n"
             << "  \"tracker_callbacks\": " << stats.callbacks << ", \"tracker_coalesced\": " << stats.coalesced << ",\n"
             << "  \"tracker_uncertain_queries\": " << stats.uncertainQueries << ", \"tracker_error\": " << stats.lastWin32Error << ",\n"
@@ -1094,6 +1093,10 @@ private:
         return found != entries_.end() && found->second->state.Matches(target) ? found->second.get() : nullptr;
     }
 
+    bool MayPublish(const Entry& entry) const noexcept {
+        return entry.visibilityToken && entry.visibility.CanPublish(VisibilityPolicy(), *entry.visibilityToken);
+    }
+
     const TrackingModel& Model() const noexcept {
         return contract_ ? contract_->model : tracker_->Model();
     }
@@ -1620,7 +1623,7 @@ private:
         const auto geometry = BuildRenderInput(query,
             {committed_.border_width_dip, 8.0});
         const auto input = std::get_if<RenderInput>(&geometry);
-        const WorkToken token{entry.state.target, entry.state.appearanceRevision};
+        const auto token = entry.state.Token();
         const auto current = Model().CurrentSnapshot(token);
         if (!input || !current || !current->visible || current->dpi != input->dpi ||
             current->rect != window_sweaters::host::TrackedRect(input->physicalTargetBounds)) {
@@ -1650,7 +1653,7 @@ private:
         if (!VisibilityAllows(target)) return S_FALSE;
         auto current = Find(target);
         if (stopped_ || !current) return S_FALSE;
-        const WorkToken token{target, current->state.appearanceRevision};
+        const auto token = current->state.Token();
         if (!Validate(token)) return S_FALSE;
         current = Find(target);
         if (stopped_ || !current) return S_FALSE;
@@ -1659,8 +1662,7 @@ private:
 
     // Caller owns the probe and validation; no pumping boundary may separate them from this move.
     HRESULT MoveCurrent(Entry& entry, const std::optional<window_sweaters::geometry::RenderInput>& fresh) {
-        if (!EligibleNow(entry) || !fresh || !entry.visibilityToken ||
-            !entry.visibility.CanPublish(VisibilityPolicy(), *entry.visibilityToken)) {
+        if (!EligibleNow(entry) || !fresh || !MayPublish(entry)) {
             Hide(entry);
             return S_FALSE;
         }
@@ -1717,7 +1719,7 @@ private:
         if (!reuse && !VisibilityAllows(target)) return S_FALSE;
         current = Find(target);
         if (stopped_ || !current || !queue_) return S_FALSE;
-        const WorkToken token{target, current->state.appearanceRevision};
+        const auto token = current->state.Token();
         if (!Validate(token)) return S_FALSE;
         current = Find(target);
         if (stopped_ || !current || !queue_) return S_FALSE;
@@ -1725,8 +1727,7 @@ private:
     }
 
     HRESULT PrepareCurrent(Entry& entry, std::optional<window_sweaters::geometry::RenderInput>* matched = nullptr) {
-        if (!EligibleNow(entry) || !recovery_.CanRender(recovery_.Generation()) || !entry.visibilityToken ||
-            !entry.visibility.CanPublish(VisibilityPolicy(), *entry.visibilityToken)) {
+        if (!EligibleNow(entry) || !recovery_.CanRender(recovery_.Generation()) || !MayPublish(entry)) {
             Hide(entry);
             return S_FALSE;
         }
@@ -1819,8 +1820,7 @@ private:
                 const auto geometry = CurrentGeometry(*entry);
                 entry = Find(request.token.target);
                 if (!owns(entry, item)) return true;
-                const bool current = eligible && geometry && entry->visibilityToken &&
-                    entry->visibility.CanPublish(VisibilityPolicy(), *entry->visibilityToken);
+                const bool current = eligible && geometry && MayPublish(*entry);
                 if (current && Matches(request, *entry, *geometry)) return false;
                 entry->overlay.DiscardUpload();
                 if (!current) Hide(*entry);
@@ -1841,8 +1841,7 @@ private:
                 const auto geometry = entry ? QueryCurrentGeometry(*entry) : std::nullopt;
                 if (owns(entry, item) &&
                     !stopped_ && !committed_.paused && !entry->state.excluded && entry->state.requestedVisible &&
-                    geometry && Matches(request, *entry, *geometry) && entry->visibilityToken &&
-                    entry->visibility.CanPublish(VisibilityPolicy(), *entry->visibilityToken)) {
+                    geometry && Matches(request, *entry, *geometry) && MayPublish(*entry)) {
                     current.push_back({item.candidate, *geometry, item.overlay, item.uploadId});
                     continue;
                 }
@@ -1895,7 +1894,7 @@ private:
                 if (!item.placed || !recovery_.CanRender(request.deviceGeneration)) continue;
                 auto entry = Find(request.token.target);
                 if (!entry) continue;
-                const WorkToken token{request.token.target, entry->state.appearanceRevision};
+                const auto token = entry->state.Token();
                 if (!VisibilityAllows(request.token.target) || !Validate(token)) {
                     ++counters_.staleResults;
                     continue;
@@ -1924,8 +1923,7 @@ private:
             const auto admit = [&] {
                 geometry.reset();
                 if (const auto fresh = CurrentGeometry(*entry)) geometry.emplace(*fresh);
-                if (!EligibleNow(*entry) || !geometry || !entry->visibilityToken ||
-                    !entry->visibility.CanPublish(VisibilityPolicy(), *entry->visibilityToken)) {
+                if (!EligibleNow(*entry) || !geometry || !MayPublish(*entry)) {
                     Hide(*entry);
                     ++counters_.staleResults;
                     return false;
@@ -1981,7 +1979,7 @@ private:
                 ++counters_.staleResults;
                 continue;
             }
-            const WorkToken token{request.token.target, entry->state.appearanceRevision};
+            const auto token = entry->state.Token();
             const bool valid = Validate(token);
             entry = Find(request.token.target);
             if (entry && entry->render.pending && window_sweaters::host::SamePreparation(*entry->render.pending, request))
@@ -2006,8 +2004,7 @@ private:
             entry = Find(request.token.target);
             if (!entry) continue;
             const auto publication = CurrentGeometry(*entry);
-            if (!EligibleNow(*entry) || !publication || !Matches(request, *entry, *publication) || !entry->visibilityToken ||
-                !entry->visibility.CanPublish(VisibilityPolicy(), *entry->visibilityToken)) {
+            if (!EligibleNow(*entry) || !publication || !Matches(request, *entry, *publication) || !MayPublish(*entry)) {
                 Hide(*entry);
                 ++counters_.staleResults;
                 continue;
@@ -2062,7 +2059,7 @@ private:
                 RetireRenderRetry(*entry);
                 continue;
             }
-            const WorkToken token{target, entry->state.appearanceRevision};
+            const auto token = entry->state.Token();
             if (!Validate(token)) {
                 if (auto current = Find(target); current && current->render.retry) {
                     if (!EligibleNow(*current)) RetireRenderRetry(*current);
@@ -2150,6 +2147,7 @@ private:
         for (auto action : actions) {
             if (stopped_ && action.kind != ActionKind::Remove) continue;
             Entry* entry = Find(action.target);
+            const WorkToken token{action.target, action.appearanceRevision};
             if (action.kind == ActionKind::Create) {
                 if (Model().Current(action.target.hwnd) != action.target) {
                     ++counters_.staleActions;
@@ -2162,7 +2160,6 @@ private:
                     entries_.emplace(action.target.hwnd, std::move(created));
                     visibilityOrder_.push_back(action.target);
                 }
-                const WorkToken token{action.target, action.appearanceRevision};
                 if (!Synchronize(*entry, token)) {
                     ++counters_.staleActions;
                     continue;
@@ -2191,7 +2188,6 @@ private:
                 capacityFreed = true;
             } else if (action.kind == ActionKind::Hide) {
                 publish=true;
-                const WorkToken token{action.target, action.appearanceRevision};
                 if (!Synchronize(*entry, token)) {
                     ++counters_.staleActions;
                     continue;
@@ -2202,7 +2198,6 @@ private:
                     RetireRenderRetry(*entry);
                 }
             } else if (action.kind == ActionKind::Move) {
-                const WorkToken token{action.target, action.appearanceRevision};
                 if (!Synchronize(*entry, token)) {
                     ++counters_.staleActions;
                     continue;
@@ -2224,7 +2219,7 @@ private:
                 }
             } else {
                 if (action.kind==ActionKind::Show) publish=true;
-                if (!Validate({action.target, action.appearanceRevision})) {
+                if (!Validate(token)) {
                     if (auto pending = Find(action.target)) pending->placementPending = true;
                     ++counters_.staleActions;
                     continue;

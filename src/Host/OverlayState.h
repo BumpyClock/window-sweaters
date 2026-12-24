@@ -17,6 +17,7 @@ struct OverlayState {
     bool excluded{};
 
     bool Matches(const tracking::TargetId& id) const noexcept { return target == id; }
+    tracking::WorkToken Token() const noexcept { return {target, appearanceRevision}; }
 
     bool Synchronize(const tracking::TrackingModel& model, const tracking::WorkToken& token) noexcept {
         if (!Matches(token.target)) return false;
@@ -38,6 +39,12 @@ struct OverlayState {
     bool NeedsDraw() const noexcept {
         return !appliedRect || appliedRect->Width() != pendingRect.Width()
             || appliedRect->Height() != pendingRect.Height();
+    }
+
+    std::optional<tracking::PhysicalRect> GeometryUpdate(bool settled) const noexcept {
+        if (excluded || (!settled && NeedsDraw())
+            || (appliedRect && *appliedRect == pendingRect)) return std::nullopt;
+        return pendingRect;
     }
 };
 

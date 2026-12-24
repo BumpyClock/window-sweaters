@@ -45,10 +45,10 @@ void GeometryAndRecovery() {
     OverlayState state{token.target};
     const PhysicalRect original{10, 20, 410, 320};
     Check(state.ApplyValidated(model, token, true), "Initial work validation");
-    Check(state.NeedsDraw(), "Initial hidden preparation");
+    Check(state.GeometryUpdate(true) == original && state.NeedsDraw(), "Initial hidden preparation");
     state.appliedRect = original;
     Check(state.ApplyValidated(model, Token(initial[1]), true), "Initial show validation");
-    Check(state.requestedVisible, "Initial show reuses preparation");
+    Check(state.requestedVisible && !state.GeometryUpdate(true), "Initial show reuses preparation");
 
     auto stale = state.target;
     ++stale.generation;
@@ -63,36 +63,38 @@ void GeometryAndRecovery() {
     window.rect = {-100, -200, 300, 100};
     const auto moved = model.Observe(window, Dirty::Geometry, 10);
     Check(state.Synchronize(model, Token(moved[0])), "Move canonicalization");
-    Check(!state.NeedsDraw()
+    Check(state.GeometryUpdate(false) == window.rect && !state.NeedsDraw()
         && state.requestedVisible, "Pure movement reuses existing surface");
     state.appliedRect = window.rect;
+    Check(!state.GeometryUpdate(false), "Duplicate movement is idle");
 
     window.rect.right = 400;
     const auto resizing = model.Observe(window, Dirty::Geometry, 20);
     Check(state.Synchronize(model, Token(resizing[0])), "Resize hide canonicalization");
-    Check(state.NeedsDraw() && !state.requestedVisible,
+    Check(state.NeedsDraw() && !state.GeometryUpdate(false) && !state.requestedVisible,
         "Actual resize defers drawing while hidden");
     window.rect.right = 500;
     const auto resized = model.Observe(window, Dirty::Geometry, 30);
     Check(state.Synchronize(model, Token(resized[0])), "Live resize canonicalization");
-    Check(state.appliedRect->right == 300,
+    Check(!state.GeometryUpdate(false) && state.appliedRect->right == 300,
         "Live resize does not apply intermediate surface sizes");
     const auto settled = model.Observe(window, Dirty::Settlement, 280);
     Check(state.ApplyValidated(model, Token(settled[0]), true), "Settled show validation");
-    Check(state.requestedVisible, "Settled show prepares only the latest size");
+    Check(state.GeometryUpdate(true) == PhysicalRect{-100, -200, 500, 100}
+        && state.requestedVisible, "Settled show prepares only the latest size");
     state.appliedRect = window.rect;
     const auto hidden = model.Observe(UncertainWindow{window.hwnd}, Dirty::Lifecycle, 290);
     Check(state.Synchronize(model, Token(hidden[0])) && !state.requestedVisible,
         "Uncertain query hides without losing the lifetime");
     const auto recovered = model.Observe(window, Dirty::Lifecycle, 300);
     Check(state.ApplyValidated(model, Token(recovered[0]), true), "Uncertainty recovery validation");
-    Check(state.requestedVisible && !state.NeedsDraw(),
+    Check(state.requestedVisible && !state.NeedsDraw() && !state.GeometryUpdate(true),
         "Suppression recovery reuses settled surface");
 
     window.topmost = true;
     const auto topmost = model.Observe(window, Dirty::Ordering, 310);
     Check(state.ApplyValidated(model, Token(topmost[0]), true), "Topmost band canonicalization");
-    Check(state.requestedVisible,
+    Check(state.requestedVisible && !state.GeometryUpdate(true),
         "Topmost band retains current geometry and visible intent");
     window.topmost = false;
     const auto ordinary = model.Observe(window, Dirty::Ordering, 320);
@@ -102,6 +104,7 @@ void GeometryAndRecovery() {
     window.rect.left += 100; window.rect.right += 100;
     const auto excluded = model.Observe(window, Dirty::Geometry, 330);
     Check(state.Synchronize(model, Token(excluded[0])), "Excluded helper canonicalization");
+    Check(!state.GeometryUpdate(true), "Settings/helper lifetime never prepares decoration");
 }
 
 void RecursiveValidationCannotOverridePolicy() {
@@ -153,13 +156,13 @@ void StaleBatchPayloadUsesCurrentSnapshot() {
     Check(model.Observe(window, Dirty::Lifecycle, 20).empty(), "Remaining old Show validation has no delta");
     Check(initialAtA[1].rect == PhysicalRect{10, 20, 410, 320}, "Retained batch Show still contains A");
     Check(state.ApplyValidated(model, Token(initialAtA[1]), true)
-        && state.pendingRect == PhysicalRect{-100, -200, 300, 100},
+        && state.pendingRect == PhysicalRect{-100, -200, 300, 100} && !state.GeometryUpdate(true),
         "Old Show at A must retain canonical B geometry with no redundant draw");
     window.topmost = true;
     const auto band = model.Observe(window, Dirty::Ordering, 30);
     Check(!initialAtA[2].topmost && band[0].topmost, "Old Reorder contains the former band");
-    Check(state.ApplyValidated(model, Token(initialAtA[2]), true) && state.topmost,
-        "Old Reorder must use the current topmost band");
+    Check(state.ApplyValidated(model, Token(initialAtA[2]), true) && state.topmost
+        && !state.GeometryUpdate(true), "Old Reorder must use the current topmost band");
     window.dpi = 144;
     const auto dpi = model.Observe(window, Dirty::Geometry, 40);
     Check(!state.ApplyValidated(model, token, true), "Old DPI work token rejected");

@@ -253,9 +253,7 @@ void RecoveryCases(std::filesystem::path const& root,bool newer) {
     bool preserved=false;
     for (auto const& entry:std::filesystem::directory_iterator(options.storage_directory)) {
         if (entry.path().filename().wstring().find(L".preserved.")==std::wstring::npos) continue;
-        std::ifstream input(entry.path(),std::ios::binary);
-        std::vector<char> bytes{std::istreambuf_iterator<char>(input),{}};
-        if (bytes==original) preserved=true;
+        if (Bytes(entry.path())==original) preserved=true;
     }
     Check(preserved && launches==0,"Recovery retains exact corrupt/newer source bytes and neither session restarts Host");
 }
