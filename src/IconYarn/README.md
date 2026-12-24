@@ -3,8 +3,7 @@
 This module supplies portable sampling and bounded preparation for issue #10.
 The Host integrates its completion gate and worker with validated owner metadata,
 the shared resolver, and native knitting publication. Settings exposes a distinct
-persisted Shared Zigzag mode. Native acceptance and independent integration review
-are recorded separately in `docs\parity.md`.
+persisted Shared Zigzag mode.
 Portable consumers compile `IconPalette.cpp`, `IconMotif.cpp` and `Preparation.cpp`
 with C++20. Windows consumers add `WindowsIcon.cpp` and link `user32.lib`, `gdi32.lib`,
 `ole32.lib` and `windowscodecs.lib`; the standalone test project supplies these.

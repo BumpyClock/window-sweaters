@@ -2,8 +2,6 @@
 
 This module implements the issue #3 tracking contract. It does not own overlays,
 renderer resources, stacking placement, settings, or persisted application identity.
-Issue #3 remains open until the coordinator integrates the host and verifies the
-separate-process desktop fixtures.
 
 ## Host integration
 
@@ -24,10 +22,9 @@ alive until `Stop()` returns.
    Startup verifies that identity plus exact `WindowSweaters.TestFixture` class
    and `WindowSweaters Fixture` title, rather than resealing whatever now owns
    the numeric HWND.
-2. The coordinator may enable `TrackingMode::Production` after integrating the
-   action consumer. Production discovers eligible existing and future app windows.
-   Pass settings/helper process IDs in `excludedPids`, and additional known host
-   or helper classes in `excludedClasses`. Do not use unrestricted production
+2. `TrackingMode::Production` discovers eligible existing and future app windows.
+   Pass additional known host or helper classes in `excludedClasses`. The
+   tracker always excludes its own process. Do not use unrestricted production
    mode as the implementation of `--test-mode`.
 3. Call `bool Start(ActionBatch& initialActions)` after creating the receiver.
    Check the result. Apply the initial batch synchronously on that UI thread.
@@ -60,8 +57,8 @@ queried when drained. Known targets are included even when absent from
 enumeration. A pass over a very large desktop spans timer ticks; it is not a
 promise that every candidate is queried every two seconds. Stable reconciliation
 produces no rendering actions. Queue overflow requests another bounded pass.
-`Stats()` exposes coalescing, overflows, uncertain queries, reconciliation
-counts, truncations, and the last startup/posting/allocation error.
+`Stats()` exposes callback and coalescing counts, uncertain queries, and the
+last startup/posting/allocation error.
 
 ### Action consumer
 
@@ -166,7 +163,7 @@ admit at most 32 candidates per tick into the existing 64-query drain budget.
 They never renew themselves, never render directly, reject replaced lifetimes,
 and are cleared on Stop. Stable samples produce no actions or regeneration.
 
-Callbacks filter object/child IDs, fixture scope, own/excluded PIDs, and desktop
+Callbacks filter object/child IDs, fixture scope, the host's own PID, and desktop
 roots, then merge dirty bits and post a drain. They do not render, query files,
 extract icons, run a user callback, or mutate windows. `WINEVENT_SKIPOWNPROCESS`,
 the PID filter, and ignoring desktop-root ordering notices prevent the host's
@@ -186,9 +183,7 @@ The focused project inherits output/intermediate paths from root
 `Directory.Build.props`: `out\x64\<Configuration>` and
 `out\obj\TrackingTests\x64\<Configuration>`.
 
-Repeat with `Release`. Measured during implementation: both configurations
-compiled under v145/SDK 10.0.26100.0 with warnings as errors; seven deterministic
-contract scenarios and the isolated native receiver/query rejection check passed.
+Repeat with `Release`.
 The scripted scenarios cover discovery without CREATE, duplicate/missing/reordered
 hints, suppression/recovery, query uncertainty, same/different-process HWND reuse,
 stale work and revisions, movement versus resizing, settlement without END, DPI,

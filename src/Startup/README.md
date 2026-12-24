@@ -51,7 +51,7 @@ OS user/policy blocks, cancellation, and observations do not rewrite that value.
 A saved On plus effective Disabled/DisabledByUser is legitimate; never reconcile
 that mismatch by auto-enabling. Config/IPC/UI integration and durable
 configuration round trips are supplied by the native Settings Session and the
-host's schema-6/protocol-7 mutation contract.
+host's schema-7/protocol-8 mutation contract.
 
 ### Authorization and Windows semantics
 
