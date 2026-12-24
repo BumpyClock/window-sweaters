@@ -198,16 +198,10 @@ RasterImage RasterizeTile(const TileSpec& spec, const ws_knit_layout& l,
 }
 
 namespace {
-std::size_t YarnCellCount(int columns, int rows) {
-    if (columns <= 0 || rows <= 0 || columns > 4096 || rows > 4096)
-        throw std::invalid_argument("Invalid chart yarn dimensions");
-    auto width = static_cast<std::size_t>(columns) + 4;
-    auto height = static_cast<std::size_t>(rows) + 4;
-    if (height > std::numeric_limits<std::size_t>::max() / width)
-        throw std::invalid_argument("Chart yarn path count overflows");
-    auto count = width * height;
-    if (count > 256u * 1024u)
-        throw std::invalid_argument("Chart yarn path count exceeds CPU limit");
+std::optional<std::size_t> YarnCellCount(int columns, int rows) {
+    if (columns <= 0 || rows <= 0 || columns > 4096 || rows > 4096) return std::nullopt;
+    const auto count = static_cast<std::size_t>(columns + 4) * (rows + 4);
+    if (count > 256u * 1024u) return std::nullopt;
     return count;
 }
 
@@ -319,7 +313,9 @@ std::shared_ptr<const Tile> MakeTile(const TileSpec& spec) {
         tile->layout.yarn_width = tile->layout.stitch_width * .55f;
     std::vector<detail::YarnCell> cells;
     if (spec.chart) {
-        cells.reserve(YarnCellCount(tile->layout.columns, tile->layout.rows));
+        const auto count = YarnCellCount(tile->layout.columns, tile->layout.rows);
+        if (!count) throw std::invalid_argument("Chart yarn path count exceeds CPU limit");
+        cells.reserve(*count);
         const auto& ch = *spec.chart;
         for (int j = -2; j <= tile->layout.rows + 1; ++j)
             for (int i = -2; i <= tile->layout.columns + 1; ++i) {
@@ -332,6 +328,46 @@ std::shared_ptr<const Tile> MakeTile(const TileSpec& spec) {
     tile->image = detail::RasterizeTile(spec, tile->layout, cells, nullptr, &tile->height);
     return tile;
 }
+}
+
+std::optional<TileMemory> BoundTileMemory(TileSpec spec) {
+    spec = NormalizeTileSpec(std::move(spec));
+    auto material = spec.material == Material::Raised
+        ? ws_knit_raised_material(spec.gauge) : spec.gauge;
+    std::uint64_t width{}, height{}, cells{};
+    if (!spec.chart) {
+        ws_knit_layout layout{};
+        if (!ws_knit_make_layout(&material, spec.bandDip, spec.rasterScale, &layout))
+            return std::nullopt;
+        width = static_cast<std::uint64_t>(layout.width_dip) * layout.raster_scale;
+        height = static_cast<std::uint64_t>(layout.height_dip) * layout.raster_scale;
+    } else {
+        const bool raised = spec.material == Material::Raised;
+        const float density = raised ? 1.f : 2.f;
+        const float step = spec.bandDip / std::max(1.5f, material.rows) / density;
+        const float sw = step * material.aspect;
+        const float columns = static_cast<float>(spec.chart->width) * density;
+        const float rows = static_cast<float>(spec.chart->height) * density;
+        const float nc = columns * std::max(1.f, std::ceil(8.f / (sw * columns)));
+        const float nr = rows * std::max(1.f, std::ceil(8.f / (step * rows)));
+        if (!std::isfinite(nc) || !std::isfinite(nr) || nc > 4096.f || nr > 4096.f)
+            return std::nullopt;
+        const double wd = std::max(8., std::ceil(static_cast<double>(sw * nc)) + 1.);
+        const double hd = std::max(8., std::ceil(static_cast<double>(step * nr)) + 1.);
+        const int scale = spec.rasterScale ? spec.rasterScale : 4;
+        if (wd * scale > 4096. || hd * scale > 4096.)
+            return std::nullopt;
+        width = static_cast<std::uint64_t>(wd) * scale;
+        height = static_cast<std::uint64_t>(hd) * scale;
+        if (raised) {
+            const auto count = YarnCellCount(static_cast<int>(nc), static_cast<int>(nr));
+            if (!count) return std::nullopt;
+            cells = *count * sizeof(detail::YarnCell) + 47u;
+        }
+    }
+    const auto pixels = static_cast<std::size_t>(width * height * 4u);
+    return TileMemory{sizeof(Tile) + 2 * pixels + (spec.chart ? spec.chart->ByteSize() : 0),
+                      pixels, static_cast<std::size_t>(cells)};
 }
 
 TileSpec NormalizeTileSpec(TileSpec spec) {

@@ -1,6 +1,7 @@
 #include "ConfigurationServer.h"
 #include "Storage.h"
 #include "Pipe.h"
+#include "..\Contracts\ConfigurationTransitions.h"
 #include <atomic>
 #include <algorithm>
 #include <condition_variable>
@@ -172,7 +173,7 @@ struct ConfigurationServer::Impl {
         }
         return future;
     }
-    MutationResult Apply(Message const& request,bool pause_width_only) {
+    MutationResult Apply(Message request,bool pause_width_only) {
         auto current=SnapshotResult();
         if (request.request_id==0 || EmptyIdentity(request.client) ||
             request.status!=Status::saved ||
@@ -197,34 +198,22 @@ struct ConfigurationServer::Impl {
         if (request.configuration.revision!=current.configuration.revision)
             return {Status::conflict,current.configuration};
         if (current.status!=Status::saved && request.operation!=Operation::reset) return current;
-        if (current.configuration.revision==std::numeric_limits<std::uint64_t>::max())
-            return {Status::invalid,current.configuration};
-        Configuration next=request.operation==Operation::reset?Configuration{}:request.configuration;
-        auto next_catalogue=catalogue;
-        if (request.operation==Operation::mutate) {
-            next.startup_desired=current.configuration.startup_desired;
-            next.eligibility=current.configuration.eligibility;
-            next.imports=current.configuration.imports;
-            if (next.design_selection!=current.configuration.design_selection || next.design_id!=current.configuration.design_id)
-                next.imports.selected_id.clear();
+        if (pause_width_only) {
+            auto paused=request.configuration.paused;
+            auto width=request.configuration.border_width_dip;
+            static_cast<AppearanceSettings&>(request.configuration)=current.configuration;
+            request.configuration.paused=paused;
+            request.configuration.border_width_dip=width;
         }
+        auto proposed=ConfigurationForCommit(current.configuration,request);
+        if (!proposed) return {Status::invalid,current.configuration};
+        auto& next=*proposed;
+        auto next_catalogue=catalogue;
         if (request.operation==Operation::reset) {
-            next.startup_desired=current.configuration.startup_desired;
-            imports::StoredCatalogue empty; empty.revision_high_water=catalogue->RevisionHighWater();
+            imports::StoredCatalogue empty; empty.revision_high_water=next.imports.high_water;
             auto restored=imports::RestoreCatalogue(empty);
             next_catalogue=std::make_shared<const imports::ImportCatalogue>(
                 std::get<imports::ImportCatalogue>(std::move(restored)));
-            DescribeCatalogue(next.imports,*next_catalogue);
-        }
-        if (request.operation==Operation::eligibility) {
-            auto applied=current.configuration.eligibility.Apply(request.eligibility);
-            auto preferences=std::get_if<applications::EligibilityPreferences>(&applied);
-            if (!preferences || !BoundedPreferences(*preferences)) return {Status::invalid,current.configuration};
-            next=current.configuration; next.eligibility=std::move(*preferences);
-        }
-        if (request.operation==Operation::startup) {
-            next=current.configuration;
-            next.startup_desired=request.configuration.startup_desired;
         }
         if (request.operation==Operation::imports) {
             std::vector<applications::AppMetadata> metadata;
@@ -237,20 +226,11 @@ struct ConfigurationServer::Impl {
                 return {Status::invalid,current.configuration,failure->native_error,
                     {static_cast<std::uint32_t>(failure->code)+1,static_cast<std::uint32_t>(failure->line),std::string(failure->reason)}};
             auto candidate=std::get<ImportCandidate>(std::move(prepared));
-            next=current.configuration; next.imports=std::move(candidate.preferences); next_catalogue=std::move(candidate.catalogue);
-            if (std::holds_alternative<SelectPng>(request.import_edit)) {
-                next.design_selection=DesignSelection::plain; next.design_id.clear();
-            }
+            next.imports=std::move(candidate.preferences); next_catalogue=std::move(candidate.catalogue);
             lease_lock.lock();
             if (!local && !FindLease(request)) return {Status::client_expired,current.configuration};
             if (stopping) return {Status::shutting_down,current.configuration};
         }
-        if (pause_width_only) {
-            next=current.configuration;
-            next.paused=request.configuration.paused;
-            next.border_width_dip=request.configuration.border_width_dip;
-        }
-        next.revision=current.configuration.revision+1;
         MutationResult result{Status::saved,next};
         Message retained; retained.configuration=next;
         auto charge=wire.size()+Encode(retained).size();
@@ -289,7 +269,7 @@ struct ConfigurationServer::Impl {
                 }
                 job=std::move(pending.front()); pending.pop_front(); pending_bytes-=job->charge;
             }
-            try { job->result.set_value(Apply(job->request,job->pause_width_only)); }
+            try { job->result.set_value(Apply(std::move(job->request),job->pause_width_only)); }
             catch (...) { job->result.set_value({Status::storage_error,SnapshotResult().configuration}); }
         }
     }

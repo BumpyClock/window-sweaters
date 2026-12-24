@@ -1163,7 +1163,7 @@ struct SettingsApp : ApplicationT<SettingsApp,Markup::IXamlMetadataProvider> {
         RenderImports(state);
         updating_=true;
         if (update.controls_changed && (!rendered_appearance_ ||
-            !settings::SameAppearance(*rendered_appearance_,draft_.Controls()))) {
+            !contracts::SameAppearance(*rendered_appearance_,draft_.Controls()))) {
             auto const& configuration=draft_.Controls();
             rendered_appearance_=configuration;
             if (pause_.IsOn()!=configuration.paused) pause_.IsOn(configuration.paused);
@@ -1190,7 +1190,7 @@ struct SettingsApp : ApplicationT<SettingsApp,Markup::IXamlMetadataProvider> {
             if (ToArgb(base_color_.Color())!=configuration.base_override_argb)
                 base_color_.Color(ToColor(configuration.base_override_argb));
             rows_label_.Text(L"Stitch size: "+to_hstring(configuration.stitch_rows)+L" rows across the border");
-            if (!preview_configuration_ || !settings::SameAppearance(*preview_configuration_,configuration)) {
+            if (!preview_configuration_ || !contracts::SameAppearance(*preview_configuration_,configuration)) {
                 preview_configuration_=configuration;
                 preview_generation_=preview_->Submit(configuration);
             }

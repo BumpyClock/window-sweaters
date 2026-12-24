@@ -3,6 +3,7 @@
 #include "..\..\src\Settings\Session.h"
 #include "..\..\src\Settings\Preview.h"
 #include "..\..\src\Integration\IconAppearance.h"
+#include "..\..\src\Host\Appearance.h"
 #include "TestSupport.h"
 #include <condition_variable>
 #include <fstream>
@@ -84,6 +85,23 @@ void SaltAndPreview() {
         tile.chart->argbCells[0]==icon_yarn::ZigzagContrast(0xff769cc0u) &&
         tile.chart->argbCells[1]==0,"Representative preview uses real two-color generated yarn and base sentinels");
     Check(tile.chart->appearance.flags==48,"Generated motifs retain original defined/sculpted renderer flags");
+    Check(!host::MakeAppearance(zigzag).chart,"Host waits for an app before generating Shared Zigzag");
+    Configuration byApp;
+    byApp.design_selection=DesignSelection::by_app;
+    byApp.yarn_argb=0xff112233u;
+    const auto example=settings::MakeAppearance(byApp);
+    Check(!host::MakeAppearance(byApp).chart && example.chart && example.chart->semanticId=="finder" &&
+        example.baseArgb==byApp.yarn_argb,"Only Settings uses a Finder example before app resolution");
+    byApp.base_override=true;
+    auto finder=byApp;
+    finder.design_selection=DesignSelection::original;
+    finder.design_id="finder";
+    finder.yarn_argb=designs::ws_design_theme_by_id("finder")->base_argb;
+    const auto adapted=settings::MakeAppearance(byApp);
+    const auto authored=host::MakeAppearance(finder);
+    Check(adapted.chart && authored.chart && adapted.baseArgb==byApp.base_override_argb &&
+        adapted.chart->argbCells==authored.chart->argbCells,
+        "By app preview adapts the original Finder palette from the theme's own base");
 }
 void Schema3Migration(const std::filesystem::path& root) {
     configuration::Storage storage(root/L"schema3");

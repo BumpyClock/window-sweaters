@@ -898,11 +898,7 @@ private:
             }
         }
         startup_.SetSavedPreference(snapshot.startup_desired);
-        auto appearanceOnly=snapshot;
-        appearanceOnly.revision=committed_.revision;
-        appearanceOnly.eligibility=committed_.eligibility;
-        appearanceOnly.startup_desired=committed_.startup_desired;
-        if (appearanceOnly==committed_) {
+        if (window_sweaters::contracts::SameAppearance(snapshot,committed_)) {
             const auto previous=committed_.eligibility;
             committed_=snapshot;
             metadataGate_.SetConfigurationRevision(committed_.revision);

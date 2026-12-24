@@ -412,12 +412,18 @@ void PresentationContracts() {
         revisionOnly.configuration.eligibility.Apply({false,true,{}}));
     auto previous=appearance.Controls(); auto update=appearance.Apply(revisionOnly);
     Check(update.accepted && appearance.Displayed().configuration.revision==1 &&
-        !appearance.Controls().eligibility.DefaultEnabled() && settings::SameAppearance(previous,appearance.Controls()),
+        !appearance.Controls().eligibility.DefaultEnabled() && SameAppearance(previous,appearance.Controls()),
         "Actual appearance draft advances displayed CAS on eligibility-only revision without requiring native control/preview reset");
     auto changed=revisionOnly.configuration; changed.border_width_dip=24;
-    Check(!settings::SameAppearance(changed,appearance.Controls()),"Genuine width change still updates production appearance controls");
+    Check(!SameAppearance(changed,appearance.Controls()),"Genuine width change still updates production appearance controls");
     changed=revisionOnly.configuration; changed.design_selection=DesignSelection::original; changed.design_id="spotify";
-    Check(!settings::SameAppearance(changed,appearance.Controls()),"Genuine design change still updates native selection and preview");
+    Check(!SameAppearance(changed,appearance.Controls()),"Genuine design change still updates native selection and preview");
+    changed=revisionOnly.configuration; changed.startup_desired=startup::DesiredPreference::On;
+    Check(SameAppearance(changed,appearance.Controls()),"Startup changes leave appearance controls alone");
+    changed.base_override=true;
+    Check(!SameAppearance(changed,appearance.Controls()),"Enabling the base override refreshes the preview");
+    changed=revisionOnly.configuration; ++changed.imports.high_water;
+    Check(!SameAppearance(changed,appearance.Controls()),"Updated imports invalidate the saved preview");
 }
 void DedupByteBudget(std::filesystem::path const& root) {
     ConfigurationServer server({root/L"apps-dedup-budget",L"apps-dedup-"+std::to_wstring(GetCurrentProcessId()),Self()});

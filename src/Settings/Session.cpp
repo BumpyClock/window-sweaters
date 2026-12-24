@@ -1,5 +1,6 @@
 #include "Session.h"
 #include "..\Configuration\Pipe.h"
+#include "..\Contracts\ConfigurationTransitions.h"
 #include <shellapi.h>
 #include <algorithm>
 #include <condition_variable>
@@ -173,41 +174,18 @@ struct Session::Impl {
                     if (in_flight->request.operation==Operation::imports &&
                         result.import_edit!=in_flight->request.import_edit)
                         throw std::runtime_error("Invalid import acknowledgement");
-                    auto acknowledged=in_flight->request.operation==Operation::reset
-                        ? Configuration{} : in_flight->request.configuration;
-                    if (in_flight->request.operation==Operation::reset) {
-                        acknowledged.imports.high_water=in_flight->displayed.imports.high_water;
-                        acknowledged.startup_desired=in_flight->displayed.startup_desired;
-                    }
-                    else if (in_flight->request.operation==Operation::mutate) {
-                        acknowledged.startup_desired=in_flight->displayed.startup_desired;
-                        acknowledged.eligibility=in_flight->displayed.eligibility;
-                        acknowledged.imports=in_flight->displayed.imports;
-                        if (acknowledged.design_selection!=in_flight->displayed.design_selection ||
-                            acknowledged.design_id!=in_flight->displayed.design_id)
-                            acknowledged.imports.selected_id.clear();
-                    }
-                    else if (in_flight->request.operation==Operation::startup) {
-                        acknowledged=in_flight->displayed;
-                        acknowledged.startup_desired=in_flight->request.configuration.startup_desired;
-                    }
-                    acknowledged.revision=in_flight->request.configuration.revision+1;
-                    if (in_flight->request.operation==Operation::imports) {
-                        auto unchanged=result.configuration;
-                        unchanged.imports=in_flight->request.configuration.imports;
-                        unchanged.revision=in_flight->request.configuration.revision;
-                        auto expected=in_flight->request.configuration;
-                        if (std::holds_alternative<SelectPng>(in_flight->request.import_edit)) {
-                            expected.design_selection=DesignSelection::plain; expected.design_id.clear();
+                    if (result.status==Status::saved) {
+                        auto const& edit=in_flight->request;
+                        const bool importing=edit.operation==Operation::imports;
+                        auto expected=ConfigurationForCommit(importing?edit.configuration:in_flight->displayed,edit);
+                        if (!expected) throw std::runtime_error("Invalid acknowledged edit");
+                        if (importing) {
+                            if (result.import_failure.code || !result.import_failure.reason.empty())
+                                throw std::runtime_error("Import acknowledgement reports a failure");
+                            expected->imports=result.configuration.imports;
                         }
-                        if (result.status==Status::saved &&
-                            (unchanged!=expected || result.configuration.revision!=acknowledged.revision ||
-                                result.import_failure.code || !result.import_failure.reason.empty()))
-                            throw std::runtime_error("Import acknowledgement changed unrelated settings");
-                        acknowledged=result.configuration;
-                    }
-                    if (result.status==Status::saved && in_flight->request.configuration.revision!=UINT64_MAX &&
-                        result.configuration==acknowledged) {
+                        if (result.configuration!=*expected)
+                            throw std::runtime_error("Mutation acknowledgement changed unrelated settings");
                         for (auto& commit:own_commits) {
                             if (commit.server==result.server && commit.lease==result.client_lease &&
                                 commit.after==in_flight->displayed) commit.after=result.configuration;
@@ -220,8 +198,6 @@ struct Session::Impl {
                             });
                             *inactive=transition;
                         } else own_commits.push_back(transition);
-                    } else if (result.status==Status::saved) {
-                        throw std::runtime_error("Mutation acknowledgement changed unrelated settings");
                     }
                     view.pending=false; view.status=result.status; view.error=result.error;
                     view.import_failure=result.import_failure;
@@ -413,12 +389,9 @@ struct AppsSession::Impl {
                     if (InvalidAcknowledgement(result,in_flight->request,client))
                         throw std::runtime_error("Invalid eligibility acknowledgement");
                     if (result.status==Status::saved) {
-                        auto expected=in_flight->request.configuration;
-                        auto applied=expected.eligibility.Apply(in_flight->request.eligibility);
-                        auto preferences=std::get_if<applications::EligibilityPreferences>(&applied);
-                        if (!preferences || expected.revision==UINT64_MAX) throw std::runtime_error("Invalid acknowledged edit");
-                        expected.eligibility=*preferences; ++expected.revision;
-                        if (result.configuration!=expected) throw std::runtime_error("Invalid committed eligibility result");
+                        auto expected=ConfigurationForCommit(in_flight->request.configuration,in_flight->request);
+                        if (!expected || result.configuration!=*expected)
+                            throw std::runtime_error("Invalid committed eligibility result");
                     }
                     view.connection.configuration=result.configuration;
                     view.connection.configuration_authoritative=result.status==Status::saved || result.status==Status::conflict;

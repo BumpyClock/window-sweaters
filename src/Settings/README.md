@@ -178,10 +178,13 @@ native first-snapshot startup remains a CU check, not a reducer/build claim.
 
 ## Production preview
 
+Host and Settings use `integration::ConfiguredAppearance` to select imported
+or authored charts, apply base color rules and normalize the tile. Settings
+supplies the Finder and Shared Zigzag examples when no imported chart is selected.
+
 `Preview` is a single coalescing MTA worker with one in-flight job and one latest
-pending immutable configuration. It uses `MakeDesignChart` on actual catalogue
-cells/flags, `KnitPreparation::PreparePerimeter`, and one persistent hardware
-`GpuSnapshot`. The snapshot assembles and shades the production strips, composes
+pending immutable configuration. It uses `KnitPreparation::PreparePerimeter`
+and one persistent hardware `GpuSnapshot`. The snapshot assembles and shades the production strips, composes
 them on the GPU, and reads back one BGRA image. Rendering stays on the worker.
 Output is fixed 1x BGRA, with 2x production supersampling, a 400×140 DIP content
 rectangle, and at most 528×268 pixels. The tile cache is bounded to 16 MiB.
@@ -210,8 +213,11 @@ foreach ($configuration in 'Debug','Release') {
 }
 ```
 
-The test executable also accepts `--session-only`, `--appearance-only` and `--apps-only` for
-focused checks. Tests exercise real authenticated IPC, failed atomic writes,
+Use `--cpu-only` to run the configuration suite without the two hardware preview
+checks. This still exercises tile construction, coalescing and recovery after a
+render failure. The default run and `--appearance-only` include hardware previews.
+Other focused runs accept `--session-only`, `--apps-only`, `--icon-mode-only` or
+`--imports-only`. Tests exercise real authenticated IPC, failed atomic writes,
 read-only migration, restart/reconnection, full appearance deduplication,
 70-change chains/coalescing, and every original chart's production preview.
 The apps selector covers legacy migration, typed real IPC, aggregate bounds,

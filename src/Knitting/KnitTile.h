@@ -6,6 +6,7 @@
 #include <list>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -90,6 +91,11 @@ private:
     std::uint64_t hits_ = 0;
 };
 
+struct TileMemory {
+    std::size_t retainedBytes, pixelBytes, cellBytes;
+};
+
+std::optional<TileMemory> BoundTileMemory(TileSpec spec);
 TileSpec NormalizeTileSpec(TileSpec spec);
 void SavePng(const RasterImage& image, const wchar_t* path);
 

@@ -4,6 +4,7 @@
 #include <array>
 #include <functional>
 #include <memory>
+#include <optional>
 
 namespace window_sweaters::rendering {
 enum class KnitAnchor : std::uint8_t { Corner, Centre };
@@ -60,7 +61,11 @@ struct KnitRenderControl {
 
 class KnitPreparation {
 public:
-    static KnitFrameSpec Normalize(KnitFrameSpec frame);
+    struct Memory {
+        std::size_t retainedBytes, transientBytes;
+    };
+    static std::optional<Memory> BoundMemory(const KnitFrameSpec& frame,
+        knitting::TileSpec tile, std::size_t maxPerimeterBytes);
     static KnitPerimeter PreparePerimeter(const KnitFrameSpec& frame,
         knitting::TileSpec tile, knitting::TileCache& cache,
         const KnitRenderControl& control = {});

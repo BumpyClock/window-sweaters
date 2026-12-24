@@ -13,7 +13,8 @@ namespace window_sweaters::rendering {
 using knitting::detail::Check;
 using knitting::detail::ComPtr;
 
-KnitFrameSpec KnitPreparation::Normalize(KnitFrameSpec f) {
+namespace {
+KnitFrameSpec Normalize(KnitFrameSpec f) {
     if (!std::isfinite(f.widthDip) || !std::isfinite(f.heightDip)
         || !std::isfinite(f.radiusDip) || !std::isfinite(f.bandDip)
         || !std::isfinite(f.tuckDip) || !std::isfinite(f.deviceScale)
@@ -35,8 +36,6 @@ KnitFrameSpec KnitPreparation::Normalize(KnitFrameSpec f) {
     if (f.tuckDip > half) f.tuckDip = half > 1.f ? half : 1.f;
     return f;
 }
-
-namespace {
 
 ComPtr<ID2D1Geometry> Ring(ID2D1Factory* factory, const KnitFrameSpec& f) {
     ComPtr<ID2D1RoundedRectangleGeometry> outer, inner;
@@ -224,14 +223,20 @@ void DrawKnitStrip(ID2D1RenderTarget& target, const KnitAssembly& a, const knitt
     Check(target.EndDraw(), heights ? "Render knit stitch height" : "Render knit perimeter side");
 }
 
-KnitPerimeter KnitPreparation::PreparePerimeter(const KnitFrameSpec& requested,
-                                         knitting::TileSpec tileSpec, knitting::TileCache& cache,
-                                         const KnitRenderControl& control) {
+namespace {
+struct FramePlan {
+    KnitFrameSpec frame;
+    std::uint32_t width, height, contentInset, margin;
+    float depth;
+    double stripPixels;
+};
+
+std::optional<FramePlan> PlanFrame(const KnitFrameSpec& requested) {
     auto f = Normalize(requested);
     float ow = f.widthDip + 2.f * f.bandDip, oh = f.heightDip + 2.f * f.bandDip;
     auto naturalInset = static_cast<std::uint32_t>(std::ceil(f.bandDip * f.deviceScale));
     auto inset = f.physicalPaddingPixels ? f.physicalPaddingPixels : naturalInset;
-    if (inset + 1u < naturalInset || inset > naturalInset + 1u)
+    if (static_cast<std::uint64_t>(inset) + 1u < naturalInset || inset > naturalInset + 1u)
         throw std::invalid_argument("Authoritative physical padding differs by more than one pixel");
     const auto margin = geometry::ShadowMarginPixels(inset);
     double contentWidth = f.contentWidthPixels ? f.contentWidthPixels
@@ -240,45 +245,91 @@ KnitPerimeter KnitPreparation::PreparePerimeter(const KnitFrameSpec& requested,
         : std::ceil(static_cast<double>(f.heightDip) * f.deviceScale);
     double width = contentWidth + 2. * (inset + margin), height = contentHeight + 2. * (inset + margin);
     const auto dimensionLimit = D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION;
-    if (width > dimensionLimit || height > dimensionLimit) throw std::invalid_argument("Frame dimensions exceed limits");
+    if (width > dimensionLimit || height > dimensionLimit) return std::nullopt;
     float irad = std::max(0.f, f.radiusDip - f.tuckDip);
     float depth = f.bandDip + f.tuckDip + irad * (1.f - 0.7071067811865475244f) + 1.f;
     depth = std::min(depth, std::min(ow, oh) * 0.5f);
     double narrow = std::ceil(depth * f.deviceScale) + 2. + margin;
-    if (2. * narrow * (width + height) > 16. * 1024. * 1024.)
+    return FramePlan{f, static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height),
+        inset + margin, margin, depth, 2. * narrow * (width + height)};
+}
+
+struct AuxiliaryTiles {
+    knitting::TileSpec solid;
+    std::optional<std::uint32_t> corner, cuff;
+};
+
+std::optional<AuxiliaryTiles> PlanAuxiliaryTiles(const knitting::TileSpec& tile) {
+    if (!tile.chart) return std::nullopt;
+    const auto& look = tile.chart->appearance;
+    if (!(look.flags & (designs::ChartSolidCorners | designs::ChartOuterCuff))) return std::nullopt;
+    AuxiliaryTiles aux{tile, {}, {}};
+    aux.solid.chart.reset();
+    aux.solid.stitch = knitting::Stitch::Stockinette;
+    aux.solid.material = knitting::Material::Raised;
+    if (look.flags & designs::ChartSolidCorners)
+        aux.corner = look.cornerArgb ? look.cornerArgb : tile.baseArgb;
+    if (look.flags & designs::ChartOuterCuff) aux.cuff = look.cuffArgb;
+    return aux;
+}
+}
+
+std::optional<KnitPreparation::Memory> KnitPreparation::BoundMemory(
+    const KnitFrameSpec& requested, knitting::TileSpec tile, std::size_t maxPerimeterBytes) {
+    const auto plan = PlanFrame(requested);
+    if (!plan || plan->stripPixels * 2 * sizeof(std::uint32_t) > static_cast<double>(maxPerimeterBytes))
+        return std::nullopt;
+    tile.bandDip = plan->frame.bandDip;
+    auto memory = knitting::BoundTileMemory(tile);
+    if (!memory) return std::nullopt;
+    if (const auto aux = PlanAuxiliaryTiles(tile)) {
+        const auto solid = knitting::BoundTileMemory(aux->solid);
+        if (!solid) return std::nullopt;
+        if (aux->corner) memory->retainedBytes += solid->retainedBytes;
+        if (aux->cuff) memory->retainedBytes += solid->retainedBytes;
+        memory->pixelBytes = std::max(memory->pixelBytes, solid->pixelBytes);
+        memory->cellBytes = std::max(memory->cellBytes, solid->cellBytes);
+    }
+    return Memory{sizeof(KnitPerimeter) + memory->retainedBytes,
+        sizeof(KnitPerimeter) + 2 * memory->retainedBytes + 8 * memory->pixelBytes + memory->cellBytes};
+}
+
+KnitPerimeter KnitPreparation::PreparePerimeter(const KnitFrameSpec& requested,
+                                         knitting::TileSpec tileSpec, knitting::TileCache& cache,
+                                         const KnitRenderControl& control) {
+    const auto plan = PlanFrame(requested);
+    if (!plan) throw std::invalid_argument("Frame dimensions exceed limits");
+    if (plan->stripPixels > 16. * 1024. * 1024.)
         throw std::invalid_argument("Perimeter byte limit exceeded");
+    const auto& f = plan->frame;
     tileSpec.bandDip = f.bandDip;
     KnitPerimeter perimeter;
-    perimeter.width = static_cast<std::uint32_t>(width);
-    perimeter.height = static_cast<std::uint32_t>(height);
-    perimeter.contentInsetPixels = inset + margin;
-    perimeter.shadowMarginPixels = margin;
+    perimeter.width = plan->width;
+    perimeter.height = plan->height;
+    perimeter.contentInsetPixels = plan->contentInset;
+    perimeter.shadowMarginPixels = plan->margin;
     perimeter.bandDip = f.bandDip;
     perimeter.deviceScale = f.deviceScale;
     Poll(control);
     perimeter.tile = cache.Get(tileSpec);
     std::shared_ptr<const knitting::Tile> patch, cuff;
-    if (perimeter.tile->spec.chart) {
-        const auto& look = perimeter.tile->spec.chart->appearance;
-        auto solid = perimeter.tile->spec;
-        solid.chart.reset(); solid.stitch = knitting::Stitch::Stockinette;
-        solid.material = knitting::Material::Raised;
-        if (look.flags & designs::ChartSolidCorners) {
-            solid.baseArgb = look.cornerArgb ? look.cornerArgb : tileSpec.baseArgb;
-            patch = cache.Get(solid);
+    if (auto aux = PlanAuxiliaryTiles(perimeter.tile->spec)) {
+        if (aux->corner) {
+            aux->solid.baseArgb = *aux->corner;
+            patch = cache.Get(aux->solid);
         }
-        if (look.flags & designs::ChartOuterCuff) {
-            solid.baseArgb = look.cuffArgb;
-            cuff = cache.Get(solid);
+        if (aux->cuff) {
+            aux->solid.baseArgb = *aux->cuff;
+            cuff = cache.Get(aux->solid);
         }
     }
     Poll(control);
-    float gutterDip = static_cast<float>(inset + margin) / f.deviceScale - f.bandDip;
-    KnitAssembly assembly{f, depth, gutterDip, std::move(patch), std::move(cuff), {}};
+    float gutterDip = static_cast<float>(plan->contentInset) / f.deviceScale - f.bandDip;
+    KnitAssembly assembly{f, plan->depth, gutterDip, std::move(patch), std::move(cuff), {}};
     for (int side = 0; side < 4; ++side) {
         Poll(control);
         auto& piece = perimeter.pieces[side];
-        piece = SideBounds(f, side, perimeter.width, perimeter.height, depth, gutterDip);
+        piece = SideBounds(f, side, perimeter.width, perimeter.height, plan->depth, gutterDip);
         assembly.parameters[side] = ShaderParameters(assembly, *perimeter.tile, piece, side);
     }
     perimeter.assembly = std::move(assembly);

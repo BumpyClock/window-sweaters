@@ -8,6 +8,11 @@ code because GPU assembly uses those immutable colour and height textures.
 
 ## Implementation boundary
 
+`KnitPreparation` computes the same frame geometry and corner and cuff tile
+requirements for queue admission and rendering. The queue reserves space for
+both color and height strips. Knitting estimates chart memory conservatively
+before rasterization, allowing for rounding and the largest automatic raster scale.
+
 `KnitPreparation::PreparePerimeter` creates geometry, shared tile inputs, and a
 required `KnitAssembly` recipe. It creates no border strip pixels. `KnitAssembler`
 draws periodic colour and height strips, corner patches, cuffs, masks, and dimming

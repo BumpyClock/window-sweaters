@@ -1,6 +1,7 @@
 #include "..\..\src\Settings\Session.h"
 #include "..\..\src\Configuration\Pipe.h"
 #include "..\..\src\Configuration\Storage.h"
+#include "..\..\src\Contracts\ConfigurationTransitions.h"
 #include "StallPipe.h"
 #include "TestSupport.h"
 #include <atomic>
@@ -63,6 +64,56 @@ struct Observations {
 };
 Options TestOptions(std::filesystem::path const& directory,wchar_t const* name) {
     return {true,directory/name,std::wstring(name)+L"-"+std::to_wstring(GetCurrentProcessId())};
+}
+void CommitRules() {
+    Configuration current;
+    current.revision=41;
+    current.startup_desired=startup::DesiredPreference::On;
+    current.imports.high_water=7;
+    current.imports.selected_id="winter";
+    current.eligibility=std::get<applications::EligibilityPreferences>(current.eligibility.Apply({false,true,{}}));
+    Message request;
+    request.configuration.revision=41;
+    request.operation=Operation::mutate;
+    request.configuration.border_width_dip=24;
+    auto expected=current; expected.revision=42; expected.border_width_dip=24;
+    Check(ConfigurationForCommit(current,request)==expected,"Width edits retain the import, startup and app preferences");
+    request.configuration.design_selection=DesignSelection::original; request.configuration.design_id="finder";
+    expected.design_selection=DesignSelection::original; expected.design_id="finder"; expected.imports.selected_id.clear();
+    Check(ConfigurationForCommit(current,request)==expected,"Switching designs leaves the catalogue but clears selection");
+
+    current=expected; request.configuration.revision=42;
+    request.operation=Operation::imports; request.import_edit=SelectPng{"winter"};
+    expected.revision=43; expected.design_selection=DesignSelection::plain; expected.design_id.clear();
+    Check(ConfigurationForCommit(current,request)==expected,"PNG selection clears the original design before catalogue application");
+    request.operation=Operation::startup;
+    expected=current; expected.revision=43; expected.startup_desired=startup::DesiredPreference::Off;
+    Check(ConfigurationForCommit(current,request)==expected,"Startup edits preserve all other preferences");
+    request.operation=Operation::eligibility; request.eligibility.defaultEnabled=true;
+    expected=current; expected.revision=43; expected.eligibility={};
+    Check(ConfigurationForCommit(current,request)==expected,"App edits preserve all other preferences");
+    request.operation=Operation::reset;
+    expected={}; expected.revision=43; expected.startup_desired=startup::DesiredPreference::On; expected.imports.high_water=7;
+    Check(ConfigurationForCommit(current,request)==expected,"Reset retains startup and the import revision high-water mark");
+    current.revision=request.configuration.revision=UINT64_MAX;
+    Check(!ConfigurationForCommit(current,request),"An exhausted revision cannot wrap on reset");
+}
+void RejectUnrelatedSave(std::filesystem::path const& directory) {
+    auto options=TestOptions(directory,L"session-unrelated-ack");
+    ConfigurationServer server({options.storage_directory,options.endpoint_suffix,Self()}); server.Start();
+    Observations observed;
+    SessionTransport io;
+    io.exchange=[&](Message const& request,HANDLE) {
+        auto reply=Exchange(server.Endpoint(),Self(),request);
+        if (request.operation==Operation::mutate) reply.configuration.startup_desired=startup::DesiredPreference::On;
+        return reply;
+    };
+    Session session(options,[&](auto state){observed.Add(std::move(state));},io);
+    auto generation=session.Change(observed.Connected(),false,24);
+    auto rejected=observed.Wait([](auto const& state){return state.status==Status::disconnected;});
+    Check(generation && rejected.settled_edit_generation<generation && !rejected.configuration_authoritative &&
+        server.Snapshot().revision==1,"An acknowledgement changing unrelated preferences cannot settle a saved width edit");
+    session.Stop(); server.Stop();
 }
 void ConcurrentTrayIsNotRebased(std::filesystem::path const& directory) {
     auto options=TestOptions(directory,L"session-conflict");
@@ -590,6 +641,8 @@ void StartupPreferencesPersistThroughSoleWriter(std::filesystem::path const& dir
 }
 int RunSessionTests(std::filesystem::path const& directory) {
     checks=0;
+    CommitRules();
+    RejectUnrelatedSave(directory);
     ConcurrentTrayIsNotRebased(directory);
     OwnPendingSliderIsChained(directory,false);
     OwnPendingSliderIsChained(directory,true);

@@ -805,6 +805,51 @@ void GpuPerimeterBudgetIncludesHeight() {
         "Colour and height upload textures are admitted before preparation");
 }
 
+void PhysicalPaddingAdmission() {
+    Receiver receiver;
+    receiver.Start();
+    for (const auto padding : {3u, 4u, 6u, 7u}) {
+        auto request = Request(100 + padding);
+        request.frame.deviceScale = 1.25f;
+        request.frame.physicalPaddingPixels = padding;
+        Check(receiver.queue->Submit(request) == S_OK, "Authoritative padding gets a completion");
+        receiver.Collect(receiver.results.size() + 1);
+        if (padding == 3 || padding == 7) {
+            ExpectError(receiver.results.back(), RenderErrorKind::InvalidInput, E_INVALIDARG);
+        } else {
+            const auto& perimeter = Perimeter(receiver.results.back());
+            const auto inset = padding == 4 ? 6u : 9u;
+            Check(perimeter.contentInsetPixels == inset && perimeter.width == 96 + 2 * inset &&
+                perimeter.height == 72 + 2 * inset, "One pixel of padding tolerance uses the supplied inset and shadow");
+        }
+    }
+    Check(receiver.queue->Status().renderPreparations == 2, "Two-pixel padding errors fail before preparation");
+}
+
+void ConservativeChartAdmission() {
+    auto request = Request();
+    request.frame.bandDip = 16.f;
+    request.tile.gauge.rows = 2.f;
+    request.tile.gauge.aspect = 1.f;
+    request.tile.chart = std::make_shared<const knitting::Chart>("wide-chart", 1, 128, 1,
+        std::vector<std::uint32_t>(128));
+    knitting::TileCache cache;
+    const auto direct = KnitPreparation::PreparePerimeter(request.frame, request.tile, cache);
+    Check(direct.tile->image.width == 2048, "Direct preparation selects the two-times scale for wide stitches");
+
+    Receiver receiver;
+    receiver.Start();
+    Check(receiver.queue->Submit(request) == S_OK, "Automatic scale gets a quota completion");
+    receiver.Collect(1);
+    ExpectError(receiver.results[0], RenderErrorKind::ResourceQuota, Quota);
+    Check(receiver.queue->Status().tileGenerations == 0, "Automatic scale reserves four-times width plus rounding headroom");
+    request.tile.rasterScale = 2;
+    request.token.target.hwnd = 101;
+    Check(receiver.queue->Submit(request) == S_OK, "Explicit two-times scale fits the admission bound");
+    receiver.Collect(2);
+    Check(Perimeter(receiver.results[1]).tile->image.width == 2048, "Explicit scale admits the original tile width");
+}
+
 void GpuDimensionAdmission() {
     for (const float scale : {1.f, 1.25f}) {
         const std::uint32_t padding = scale == 1.f ? 12u : 16u;
@@ -1048,6 +1093,8 @@ int main() {
         std::pair{"stop notification lifetime", StopRemovesPostedNotifications},
         std::pair{"immutable chart/cache byte budget", ChartKeysAndCacheBudget},
         std::pair{"GPU perimeter budget includes height strips", GpuPerimeterBudgetIncludesHeight},
+        std::pair{"physical padding admission", PhysicalPaddingAdmission},
+        std::pair{"conservative chart admission", ConservativeChartAdmission},
         std::pair{"GPU padded texture dimension admission", GpuDimensionAdmission},
         std::pair{"owned receiver/thread", ReceiverOwnershipAndWrongThreadCalls},
         std::pair{"receiver start/post failure", StartRevalidatesReceiverAndPostFailureIsVisible},

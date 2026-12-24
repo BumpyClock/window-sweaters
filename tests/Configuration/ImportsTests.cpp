@@ -1,6 +1,7 @@
 #include "..\..\src\Configuration\Storage.h"
 #include "..\..\src\Configuration\Pipe.h"
 #include "..\..\src\Settings\Session.h"
+#include "..\..\src\Settings\Preview.h"
 #include "..\..\src\Host\Appearance.h"
 #include "TestSupport.h"
 #include <atomic>
@@ -82,6 +83,12 @@ void Persistence(std::filesystem::path const& root) {
         auto tile=host::MakeAppearance(selected.configuration,&manual);
         Check(tile.chart && tile.chart->argbCells==std::vector<std::uint32_t>{0xffe02152u,0xff37d0a6u,0,0xffe02152u},
             "Actual Host appearance adapter consumes manually selected imported PNG without recoloring");
+        auto previewConfig=selected.configuration;
+        previewConfig.base_override=true;
+        const auto preview=settings::MakeAppearance(previewConfig,&manual);
+        Check(preview.chart && preview.chart->argbCells==tile.chart->argbCells &&
+            preview.baseArgb==previewConfig.base_override_argb,
+            "A selected PNG keeps its literal preview yarns when the base changes");
         auto request=Observe(server,selected); request.operation=Operation::imports; ++request.request_id;
         request.import_edit=ReplacePng{stable,replacement.native(),{}};
         auto changed=Exchange(server.Endpoint(),Self(),request);
@@ -280,6 +287,11 @@ void StorageFailureAndShadow(std::filesystem::path const& root) {
     auto source=designs::ws_design_chart_by_name("atelier-messages");
     Check(shadow.chart && shadow.chart->semanticId==id && shadow.chart->appearance.flags==source->flags &&
         shadow.chart->argbCells[0]==0xffe02152u,"Imported shadow resolves before built-in with exact retained source material and literal RGB");
+    auto overridden=cfg; overridden.base_override=true;
+    for (auto const& tile : {host::MakeAppearance(overridden,&imported),settings::MakeAppearance(overridden,&imported)})
+        Check(tile.baseArgb==overridden.base_override_argb && tile.chart && tile.chart->semanticId==id &&
+            tile.chart->argbCells==shadow.chart->argbCells && tile.chart->appearance==shadow.chart->appearance,
+            "Host and preview use the literal named PNG over the recolored built-in design");
     auto bytes=Bytes(Storage(directory).File());
     Message replace=Observe(server,added); replace.operation=Operation::imports; ++replace.request_id;
     replace.import_edit=ReplacePng{id,changed.native(),{}};

@@ -15,13 +15,6 @@ inline bool ApplicationPresentationReady(bool loaded,bool hasRoot,double width,d
 inline void RetainApplicationPublication(std::optional<AppsConnectionState>& pending,AppsConnectionState const& state) {
     if (!pending || state.connection.publication_sequence>pending->connection.publication_sequence) pending=state;
 }
-inline bool SameAppearance(contracts::Configuration const& a,contracts::Configuration const& b) noexcept {
-    return a.paused==b.paused && a.border_width_dip==b.border_width_dip &&
-        a.design_selection==b.design_selection && a.design_id==b.design_id &&
-        a.stitch_style==b.stitch_style && a.material_style==b.material_style &&
-        a.stitch_rows==b.stitch_rows && a.yarn_argb==b.yarn_argb && a.base_override==b.base_override &&
-        a.base_override_argb==b.base_override_argb && a.imports==b.imports;
-}
 enum class AppItemChange { remove, insert, move };
 enum class AppFocusControl { toggle, remove_choice, defaults };
 inline AppFocusControl FocusAfterApplicationUpdate(AppFocusControl focused,bool ownerPresent,bool choiceVisible) noexcept {

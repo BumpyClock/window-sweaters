@@ -308,12 +308,19 @@ void ProductionSliderBounds() {
     worker.Stop();
 }
 }
-int RunAppearanceTests(std::filesystem::path const& directory) {
+int RunAppearanceTests(std::filesystem::path const& directory,bool hardware_preview) {
     checks=0;
     DomainAndFrames(); Migration(directory); Transactions(directory);
     auto initialized=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
     if (FAILED(initialized)) throw std::runtime_error("Cannot initialize production preview test apartment");
-    try { ProductionPreview(); ProductionSliderBounds(); PreviewCoalescing(); PreviewFailureRecovery(); }
+    try {
+        if (hardware_preview) {
+            ProductionPreview();
+            ProductionSliderBounds();
+        }
+        PreviewCoalescing();
+        PreviewFailureRecovery();
+    }
     catch (...) { CoUninitialize(); throw; }
     CoUninitialize(); return checks;
 }

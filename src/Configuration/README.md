@@ -33,8 +33,15 @@ current appearance **after** the expected-revision check. The overload
 committed eligibility and personal imports. Changing the design clears the manual
 PNG selection; other appearance edits retain it.
 `SubmitEligibility(mutation, expected_revision)` changes only application preferences.
-Typed import operations change only the validated import candidate.
-`Snapshot()` and mutation acknowledgments include every new field.
+Selecting or clearing a PNG also selects plain knit and clears the original
+design ID. Other import operations change only the validated import candidate.
+
+The host and both Settings sessions use `contracts::ConfigurationForCommit`
+to determine which fields a saved operation can change and the next revision.
+The host prepares the import catalogue and persists the result. Settings checks
+ordinary saves against the displayed configuration, including any acknowledged
+edits in the same chain. For imports it checks the reply against the submitted
+configuration and accepts catalogue changes from the host.
 
 ## Storage and migration
 

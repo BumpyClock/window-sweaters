@@ -1,16 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "RenderQueue.h"
-#include "..\Geometry\Geometry.h"
-#include "..\Knitting\WicSurface.h"
 #include <objbase.h>
-#include <d3d11.h>
 #include <algorithm>
 #include <atomic>
-#include <cmath>
 #include <condition_variable>
 #include <limits>
 #include <mutex>
 #include <optional>
+#include <stdexcept>
 #include <system_error>
 #include <thread>
 #include <unordered_map>
@@ -51,113 +48,26 @@ struct Budget {
     std::optional<RenderError> error;
 };
 
-struct TileBudget {
-    std::size_t retained{}, pixels{}, cells{};
-};
-
-TileBudget BoundTile(knitting::TileSpec spec) {
-    spec = knitting::NormalizeTileSpec(std::move(spec));
-    auto material = spec.material == knitting::Material::Raised
-        ? ws_knit_raised_material(spec.gauge) : spec.gauge;
-    std::uint64_t width{}, height{}, cells{};
-    if (!spec.chart) {
-        ws_knit_layout layout{};
-        if (!ws_knit_make_layout(&material, spec.bandDip, spec.rasterScale, &layout))
-            throw RenderError{RenderErrorKind::ResourceQuota, Quota};
-        width = static_cast<std::uint64_t>(layout.width_dip) * layout.raster_scale;
-        height = static_cast<std::uint64_t>(layout.height_dip) * layout.raster_scale;
-    } else {
-        const bool raised = spec.material == knitting::Material::Raised;
-        const float density = raised ? 1.f : 2.f;
-        const float step = spec.bandDip / std::max(1.5f, material.rows) / density;
-        const float sw = step * material.aspect;
-        const float columns = static_cast<float>(spec.chart->width) * density;
-        const float rows = static_cast<float>(spec.chart->height) * density;
-        const float nc = columns * std::max(1.f, std::ceil(8.f / (sw * columns)));
-        const float nr = rows * std::max(1.f, std::ceil(8.f / (step * rows)));
-        if (!std::isfinite(nc) || !std::isfinite(nr) || nc > 4096.f || nr > 4096.f)
-            throw RenderError{RenderErrorKind::ResourceQuota, Quota};
-        const double wd = std::max(8., std::ceil(static_cast<double>(sw * nc)) + 1.);
-        const double hd = std::max(8., std::ceil(static_cast<double>(step * nr)) + 1.);
-        const int scale = spec.rasterScale ? spec.rasterScale : 4;
-        if (wd * scale > 4096. || hd * scale > 4096.)
-            throw RenderError{RenderErrorKind::ResourceQuota, Quota};
-        width = static_cast<std::uint64_t>(wd) * scale;
-        height = static_cast<std::uint64_t>(hd) * scale;
-        if (raised) {
-            const auto count = (static_cast<std::uint64_t>(nc) + 4u)
-                * (static_cast<std::uint64_t>(nr) + 4u);
-            if (count > 256u * 1024u)
-                throw RenderError{RenderErrorKind::ResourceQuota, Quota};
-            cells = count * sizeof(knitting::detail::YarnCell) + 47u;
-        }
-    }
-    const auto pixels = static_cast<std::size_t>(width * height * 4u);
-    return {sizeof(knitting::Tile) + 2 * pixels + (spec.chart ? spec.chart->ByteSize() : 0),
-            pixels, static_cast<std::size_t>(cells)};
-}
-
 Budget BoundRequest(const RenderRequest& r, const RenderQueueLimits& limits) noexcept {
     Budget b;
     b.requestBytes = sizeof(RenderRequest) + (r.tile.chart ? r.tile.chart->ByteSize() : 0);
     const auto errorBytes = b.requestBytes + sizeof(RenderReady);
-    b.readyBytes = errorBytes;
     try {
-        const auto f = KnitPreparation::Normalize(r.frame);
-        const auto naturalInset = static_cast<std::uint32_t>(std::ceil(f.bandDip * f.deviceScale));
-        const auto inset = f.physicalPaddingPixels ? f.physicalPaddingPixels : naturalInset;
-        if (static_cast<std::uint64_t>(inset) + 1 < naturalInset
-            || static_cast<std::uint64_t>(inset) > naturalInset + 1u)
-            throw std::invalid_argument("Invalid physical padding");
-        const double cw = f.contentWidthPixels ? f.contentWidthPixels
-            : std::ceil(static_cast<double>(f.widthDip) * f.deviceScale);
-        const double ch = f.contentHeightPixels ? f.contentHeightPixels
-            : std::ceil(static_cast<double>(f.heightDip) * f.deviceScale);
-        const auto margin = geometry::ShadowMarginPixels(inset);
-        const double w = cw + 2. * (inset + margin), h = ch + 2. * (inset + margin);
-        const auto dimensionLimit = D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION;
-        if (!std::isfinite(w) || !std::isfinite(h) || w > dimensionLimit || h > dimensionLimit)
-            throw RenderError{RenderErrorKind::ResourceQuota, Quota};
-        const float ow = f.widthDip + 2.f * f.bandDip;
-        const float oh = f.heightDip + 2.f * f.bandDip;
-        float depth = f.bandDip + f.tuckDip
-            + std::max(0.f, f.radiusDip - f.tuckDip) * (1.f - .7071067811865475244f) + 1.f;
-        depth = std::min(depth, std::min(ow, oh) * .5f);
-        const double narrow = std::ceil(depth * f.deviceScale) + 2. + margin;
-        const double strips = 2. * narrow * (w + h) * 4.;
-        if (!std::isfinite(strips) || strips * 2. > static_cast<double>(limits.maxPerimeterBytes))
-            throw RenderError{RenderErrorKind::ResourceQuota, Quota};
-        auto tileSpec = r.tile;
-        tileSpec.bandDip = f.bandDip;
-        const auto tile = BoundTile(tileSpec);
-        auto retainedTiles = tile.retained, largestPixels = tile.pixels, largestCells = tile.cells;
-        if (tileSpec.chart) {
-            const auto& look = tileSpec.chart->appearance;
-            auto solid = tileSpec;
-            solid.chart.reset();
-            solid.stitch = knitting::Stitch::Stockinette;
-            solid.material = knitting::Material::Raised;
-            if (look.flags & (designs::ChartSolidCorners | designs::ChartOuterCuff)) {
-                const auto aux = BoundTile(solid);
-                if (look.flags & designs::ChartSolidCorners) retainedTiles += aux.retained;
-                if (look.flags & designs::ChartOuterCuff) retainedTiles += aux.retained;
-                largestPixels = std::max(largestPixels, aux.pixels);
-                largestCells = std::max(largestCells, aux.cells);
-            }
+        const auto memory = KnitPreparation::BoundMemory(r.frame, r.tile, limits.maxPerimeterBytes);
+        if (memory) {
+            b.readyBytes = errorBytes + memory->retainedBytes;
+            b.transientBytes = b.requestBytes + memory->transientBytes;
+            if (b.readyBytes <= limits.maxReadyBytes && b.transientBytes <= limits.maxTransientBytes)
+                return b;
         }
-        b.readyBytes = errorBytes + sizeof(KnitPerimeter) + retainedTiles;
-        b.transientBytes = b.requestBytes + sizeof(KnitPerimeter)
-            + 2 * retainedTiles + 8 * largestPixels + largestCells;
-        if (b.readyBytes > limits.maxReadyBytes || b.transientBytes > limits.maxTransientBytes)
-            throw RenderError{RenderErrorKind::ResourceQuota, Quota};
-    } catch (const RenderError& error) {
-        b.error = error;
+        b.error = RenderError{RenderErrorKind::ResourceQuota, Quota};
     } catch (const std::invalid_argument&) {
         b.error = RenderError{RenderErrorKind::InvalidInput, E_INVALIDARG};
     } catch (...) {
         b.error = RenderError{RenderErrorKind::NativeFailure, E_FAIL};
     }
-    if (b.error) { b.readyBytes = errorBytes; b.transientBytes = 0; }
+    b.readyBytes = errorBytes;
+    b.transientBytes = 0;
     return b;
 }
 

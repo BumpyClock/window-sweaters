@@ -15,7 +15,7 @@ using namespace window_sweaters::contracts;
 using namespace window_sweaters::configuration;
 int RunSessionTests(std::filesystem::path const& directory);
 int RunIconModeTests(std::filesystem::path const& directory);
-int RunAppearanceTests(std::filesystem::path const& directory);
+int RunAppearanceTests(std::filesystem::path const& directory,bool hardware_preview);
 int RunApplicationConfigurationTests(std::filesystem::path const& directory);
 int RunAppsSessionTests(std::filesystem::path const& directory);
 int RunImportsTests(std::filesystem::path const& directory);
@@ -303,23 +303,28 @@ int wmain(int argc,wchar_t** argv) {
     auto directory=std::filesystem::current_path()/L"tests"/L"Configuration"/
         (L".run-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(GetTickCount64()));
     try {
-        if (argc==2 && std::wstring_view(argv[1])==L"--session-only")
+        const auto suite=argc==2?std::wstring_view(argv[1]):std::wstring_view{};
+        if (suite==L"--session-only")
             checks+=RunSessionTests(directory);
-        else if (argc==2 && std::wstring_view(argv[1])==L"--appearance-only")
-            checks+=RunAppearanceTests(directory);
-        else if (argc==2 && std::wstring_view(argv[1])==L"--apps-only")
+        else if (suite==L"--appearance-only")
+            checks+=RunAppearanceTests(directory,true);
+        else if (suite==L"--apps-only")
             checks+=RunApplicationConfigurationTests(directory)+RunAppsSessionTests(directory);
-        else if (argc==2 && std::wstring_view(argv[1])==L"--icon-mode-only")
+        else if (suite==L"--icon-mode-only")
             checks+=RunIconModeTests(directory);
-        else if (argc==2 && std::wstring_view(argv[1])==L"--imports-only")
+        else if (suite==L"--imports-only")
             checks+=RunImportsTests(directory);
-        else {
+        else if (argc==1 || suite==L"--cpu-only") {
             StorageCases(directory); IpcCases(directory); RecoveryIpc(directory); ClientLeaseCases(directory);
-            checks+=RunSessionTests(directory); checks+=RunAppearanceTests(directory);
+            checks+=RunSessionTests(directory);
+            checks+=RunAppearanceTests(directory,suite!=L"--cpu-only");
             checks+=RunApplicationConfigurationTests(directory);
             checks+=RunAppsSessionTests(directory);
             checks+=RunIconModeTests(directory);
             checks+=RunImportsTests(directory);
+        } else {
+            std::cerr<<"Expected one test selector or no arguments. Use --cpu-only to skip hardware previews.\n";
+            return 2;
         }
         std::filesystem::remove_all(directory);
         std::cout<<"PASS "<<checks<<" configuration/storage/real-pipe assertions\n"; return 0;
