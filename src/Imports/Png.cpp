@@ -7,6 +7,8 @@
 #include <wrl/client.h>
 #include <algorithm>
 #include <set>
+#pragma comment(lib,"bcrypt.lib")
+#pragma comment(lib,"windowscodecs.lib")
 
 namespace window_sweaters::imports {
 namespace {

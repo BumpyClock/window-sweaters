@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 $stageRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot 'obj')) + '\'
 $fullPath = [IO.Path]::GetFullPath($Path)
 if (!$fullPath.StartsWith($stageRoot, [StringComparison]::OrdinalIgnoreCase) -or
-    [IO.Path]::GetFileName($fullPath) -notin @('WindowSweaters.Host.exe', 'WindowSweaters.Settings.exe')) {
+    [IO.Path]::GetFileName($fullPath) -ne 'WindowSweaters.exe') {
     throw 'Debug-path normalization is restricted to staged Window Sweaters executables.'
 }
 $bytes = [IO.File]::ReadAllBytes($fullPath)

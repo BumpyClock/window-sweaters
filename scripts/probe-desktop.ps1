@@ -436,7 +436,7 @@ try {
     } else {
         $hostProbe = Get-Content -LiteralPath $hostProbePath -Raw | ConvertFrom-Json
         $hostPid = [uint32]$hostProbe.host_pid
-        $expectedHostPath = Join-Path $outputDirectory 'WindowSweaters.Host.exe'
+        $expectedHostPath = Join-Path $outputDirectory 'WindowSweaters.exe'
         $hostState = 'probe-written'
         $hostWindow = ConvertTo-Hwnd $hostProbe.host_hwnd
         $overlayWindow = ConvertTo-Hwnd $hostProbe.overlay_hwnd
@@ -453,9 +453,8 @@ try {
             Assert-OwnedWindow -Window $hostWindow -ExpectedPid $hostPid -Description 'Host control window'
             Assert-OwnedWindow -Window $overlayWindow -ExpectedPid $hostPid -Description 'Overlay window'
             if ([WindowSweaters.Probe.Native]::GetClass($hostWindow) -ne 'WindowSweaters.Host' -or
-                [WindowSweaters.Probe.Native]::GetTitle($hostWindow) -ne 'Window Sweaters' -or
                 [WindowSweaters.Probe.Native]::GetClass($overlayWindow) -ne 'WindowSweaters.Overlay') {
-                throw 'Host/overlay class or title does not match the fixture contract.'
+                throw 'Host/overlay class does not match the fixture contract.'
             }
 
             if ($fixtureReadyProcess) {

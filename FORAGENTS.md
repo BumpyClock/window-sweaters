@@ -24,16 +24,17 @@ To iterate on chart designs, `python scripts\preview-designs.py` renders the Win
 For Computer Use verification, `.\scripts\test.ps1 -Desktop` builds the separate-process fixture and prints its executable path. It does not launch or interact with desktop applications. Launch `Fixture.exe` through Computer Use, then use the fixture's **Start test host** control. The host receives only that fixture's HWND in test mode. Stop it through **Stop test host** or the host tray's **Quit** command.
 
 The host now tracks ordinary windows through WinEvents and bounded reconciliation.
-Run `WindowSweaters.Host.exe` without arguments for production discovery.
+Run `WindowSweaters.exe` without arguments for production discovery. Settings opens
+in the same process; a second launch asks the running one to show it.
 Fixture mode requires an explicitly selected fixture and seals its initial
 identity; it must not select other desktop applications. Pure movement reuses
 decoration, actual resize suppresses it until settlement, and hidden/minimized
 windows can recover without losing their lifetime.
 
-Open Settings from the tray and select **By app** for authored Windows mappings
-and patterns generated from each other app's icon, or **Shared Zigzag** for one motif with per-app colors.
-Manual original designs remain selectable. Settings saves choices through the
-host; closing Settings leaves decoration running.
+New settings use **By app**: authored Windows mappings, and patterns generated from
+each other app's icon. Open Settings from the tray to select **Shared Zigzag** for one
+motif with per-app colors, plain knit, or an original design. Closing Settings leaves
+decoration running.
 
 To use one base color everywhere, turn on **Use my base color for every sweater**
 and pick a color. Every sweater then knits on that base. Each design's other yarns

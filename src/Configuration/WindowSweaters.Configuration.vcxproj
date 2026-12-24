@@ -30,7 +30,7 @@
   <ItemDefinitionGroup Condition="'$(Configuration)'=='Release'">
     <ClCompile><PreprocessorDefinitions>NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
   </ItemDefinitionGroup>
-  <ItemGroup><ClCompile Include="Storage.cpp"/><ClCompile Include="Pipe.cpp"/><ClCompile Include="ConfigurationServer.cpp"/><ClCompile Include="..\Designs\Catalogue.c"><CompileAs>CompileAsC</CompileAs><LanguageStandard_C>stdc17</LanguageStandard_C></ClCompile></ItemGroup>
+  <ItemGroup><ClCompile Include="Storage.cpp"/><ClCompile Include="StorageOwnership.cpp"/><ClCompile Include="ConfigurationStore.cpp"/><ClCompile Include="..\Designs\Catalogue.c"><CompileAs>CompileAsC</CompileAs><LanguageStandard_C>stdc17</LanguageStandard_C></ClCompile></ItemGroup>
   <ItemGroup>
     <ClCompile Include="ImportState.cpp"/>
     <ClCompile Include="..\Imports\Rules.cpp"/>
@@ -43,6 +43,6 @@
     <ClCompile Include="..\Applications\ProcessMetadata.cpp"/>
     <ClCompile Include="..\Applications\MetadataWorker.cpp"/>
   </ItemGroup>
-  <ItemGroup><ClInclude Include="Storage.h"/><ClInclude Include="Pipe.h"/><ClInclude Include="ConfigurationServer.h"/><ClInclude Include="..\Contracts\Configuration.h"/><ClInclude Include="..\Contracts\ConfigurationTransitions.h"/><ClInclude Include="..\Contracts\Protocol.h"/></ItemGroup>
+  <ItemGroup><ClInclude Include="Storage.h"/><ClInclude Include="Handle.h"/><ClInclude Include="StorageOwnership.h"/><ClInclude Include="ConfigurationRecord.h"/><ClInclude Include="ConfigurationStore.h"/><ClInclude Include="..\Contracts\Configuration.h"/><ClInclude Include="..\Contracts\ConfigurationEdit.h"/></ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

@@ -1,8 +1,8 @@
 #include "..\..\src\Settings\Preview.h"
 #include "..\..\src\Rendering\GpuSnapshot.h"
-#include "..\..\src\Configuration\ConfigurationServer.h"
+#include "..\..\src\Configuration\ConfigurationRecord.h"
+#include "..\..\src\Configuration\ConfigurationStore.h"
 #include "..\..\src\Configuration\Storage.h"
-#include "..\..\src\Configuration\Pipe.h"
 #include "TestSupport.h"
 #include <bit>
 #include <condition_variable>
@@ -31,11 +31,14 @@ Configuration Original(char const* id) {
     return value;
 }
 void DomainAndFrames() {
-    Check(configuration_schema==7 && protocol_version==8 && frame_size==176,"Appearance, eligibility, imports, startup and base override use bounded schema7/protocol8");
-    auto defaults=settings::MakeAppearance(Configuration{});
-    Check(Configuration{}.material_style==MaterialStyle::raised &&
+    Check(configuration_schema==7 && record_version==8 && record_header_size==176,"Files use schema 7 with record version 8");
+    Check(Configuration{}.design_selection==DesignSelection::by_app && Valid(Configuration{}) &&
+          settings::MakeAppearance(Configuration{}).chart,"New settings give each app its own design");
+    Configuration plain; plain.design_selection=DesignSelection::plain;
+    auto defaults=settings::MakeAppearance(plain);
+    Check(plain.material_style==MaterialStyle::raised && !defaults.chart &&
           defaults.material==knitting::Material::Raised && defaults.stitch==knitting::Stitch::Stockinette,
-          "Fresh semantic defaults map directly to production raised stockinette");
+          "Plain knit starts as raised stockinette");
     Check(designs::ws_design_theme_count()>0,"Catalogue applications are available");
     std::set<std::string> ids;
     for (std::size_t i=0;i<designs::ws_design_theme_count();++i) {
@@ -43,11 +46,9 @@ void DomainAndFrames() {
         Check(theme && ids.insert(theme->id).second,"Every original theme has a unique stable ID");
         auto value=Original(theme->id);
         Check(Valid(value),"All original IDs validate without relying on catalogue indexes");
-        Message frame; frame.operation=Operation::mutate; frame.client=NewIdentity(); frame.server=NewIdentity();
-        frame.client_lease=137; frame.request_id=900; frame.configuration=value;
-        frame.configuration.revision=81;
-        Message decoded;
-        Check(Decode(Encode(frame),decoded) && decoded==frame,"All appearance fields, lease and IDs survive bounded wire encoding");
+        auto recorded=value; recorded.revision=81;
+        Configuration decoded;
+        Check(DecodeRecord(EncodeRecord(recorded),decoded) && decoded==recorded,"All appearance fields and IDs survive a record round trip");
         auto spec=settings::MakeAppearance(value);
         auto source=designs::ws_design_chart_by_name(theme->chart_name);
         Check(source && spec.chart && spec.chart->semanticId==theme->id &&
@@ -71,18 +72,18 @@ void DomainAndFrames() {
     invalid=Original("finder"); invalid.design_id=std::string(64,'a');
     Check(!Valid(invalid),"Overlong design ID is rejected before fixed-buffer writes");
     bool throws=false;
-    try { Message message; message.configuration=invalid; Encode(message); } catch (std::invalid_argument const&) { throws=true; }
+    try { EncodeRecord(invalid); } catch (std::invalid_argument const&) { throws=true; }
     Check(throws,"Encoding cannot truncate an overlong ID");
     invalid=Original("finder"); invalid.design_id.append("\0suffix",7);
     Check(!Valid(invalid),"Embedded NUL cannot alias a known theme");
     for (auto style:{StitchStyle::stockinette,StitchStyle::rib,StitchStyle::garter}) {
-        Configuration value; value.stitch_style=style;
+        Configuration value; value.design_selection=DesignSelection::plain; value.stitch_style=style;
         Check(Valid(value) && settings::MakeAppearance(value).stitch==static_cast<knitting::Stitch>(style),
               "All plain stitch styles are supported semantic values");
     }
     Configuration bad;
     bad.design_selection=static_cast<DesignSelection>(4); Check(!Valid(bad),"Unsupported selection cannot auto-upgrade");
-    bad={}; bad.design_id="finder"; Check(!Valid(bad),"Plain selection cannot silently carry an original ID");
+    bad={}; bad.design_id="finder"; Check(!Valid(bad),"Only an original selection may carry a design ID");
     bad={}; bad.stitch_style=static_cast<StitchStyle>(3); Check(!Valid(bad),"Unsupported stitch is rejected");
     bad={}; bad.material_style=static_cast<MaterialStyle>(2); Check(!Valid(bad),"Unsupported material is rejected");
     bad={}; bad.schema=1; Check(!Valid(bad),"Legacy schema is migrated only at storage boundary");
@@ -91,15 +92,15 @@ void DomainAndFrames() {
         bad={}; bad.stitch_rows=rows; Check(!Valid(bad),"Invalid gauge is rejected rather than clamped");
     }
     for (float rows:{1.5f,12.f}) { bad={}; bad.stitch_rows=rows; Check(Valid(bad),"Gauge endpoints are valid"); }
-    auto request=Message{}; request.configuration=Original("finder"); auto bytes=Encode(request);
-    Message output;
-    bytes[108]=std::byte{64}; Check(!Decode(bytes,output),"Malformed declared design length is rejected");
-    bytes=Encode(request); bytes[118]=std::byte{'x'}; Check(!Decode(bytes,output),"Nonzero fixed-ID padding is rejected");
-    bytes=Encode(request); bytes[112]=std::byte{0}; Check(!Decode(bytes,output),"Embedded-NUL wire ID is rejected");
-    bytes=Encode(request); bytes[112]=std::byte{0xff}; Check(!Decode(bytes,output),"Unsupported UTF-8 ID cannot alias authored ASCII IDs");
-    bytes=Encode(request); bytes[88]=std::byte{4}; Check(!Decode(bytes,output),"Unsupported wire design mode is rejected");
-    bytes=Encode(request); bytes[92]=std::byte{7}; Check(!Decode(bytes,output),"Unsupported wire stitch is rejected");
-    bytes=Encode(request); bytes[96]=std::byte{9}; Check(!Decode(bytes,output),"Unsupported wire material is rejected");
+    const auto finder=Original("finder"); auto bytes=EncodeRecord(finder);
+    Configuration output;
+    bytes[108]=std::byte{64}; Check(!DecodeRecord(bytes,output),"Malformed declared design length is rejected");
+    bytes=EncodeRecord(finder); bytes[118]=std::byte{'x'}; Check(!DecodeRecord(bytes,output),"Nonzero fixed-ID padding is rejected");
+    bytes=EncodeRecord(finder); bytes[112]=std::byte{0}; Check(!DecodeRecord(bytes,output),"Embedded-NUL wire ID is rejected");
+    bytes=EncodeRecord(finder); bytes[112]=std::byte{0xff}; Check(!DecodeRecord(bytes,output),"Unsupported UTF-8 ID cannot alias authored ASCII IDs");
+    bytes=EncodeRecord(finder); bytes[88]=std::byte{4}; Check(!DecodeRecord(bytes,output),"Unsupported wire design mode is rejected");
+    bytes=EncodeRecord(finder); bytes[92]=std::byte{7}; Check(!DecodeRecord(bytes,output),"Unsupported wire stitch is rejected");
+    bytes=EncodeRecord(finder); bytes[96]=std::byte{9}; Check(!DecodeRecord(bytes,output),"Unsupported wire material is rejected");
 }
 void Migration(std::filesystem::path const& root) {
     Storage storage(root/L"migration"); std::filesystem::create_directories(storage.Directory());
@@ -108,27 +109,27 @@ void Migration(std::filesystem::path const& root) {
     Put(legacy,16,1,4); Put(legacy,20,std::bit_cast<std::uint32_t>(21.5f),4); Checksum(legacy);
     Write(storage.File(),legacy);
     auto expected=Configuration{}; expected.revision=41; expected.paused=true; expected.border_width_dip=21.5f;
+    expected.design_selection=DesignSelection::plain;
     Check(storage.Load().state==StorageState::ready && storage.Load().configuration==expected,
-          "Schema1 migration retains revision, pause and width with renderer-compatible appearance defaults");
+          "Schema1 migration retains revision, pause, width and the plain knit it was drawn with");
     Check(storage.Load().configuration.material_style==MaterialStyle::raised,
           "Legacy migration adopts raised material only because schema1 had no material choice");
     Check(Bytes(storage.File())==legacy,"Read-only migration does not rewrite legacy settings");
-    auto suffix=L"migration-"+std::to_wstring(GetCurrentProcessId());
-    ConfigurationServer server({storage.Directory(),suffix,Self()}); server.Start();
-    Check(server.Snapshot()==expected && Bytes(storage.File())==legacy,"Host startup publishes in-memory migration without an implicit write");
     {
-        Handle lock(CreateFileW(storage.File().c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr));
-        Check(bool(lock),"Legacy disk replacement is locked to test failed migration commit");
-        auto failure=server.SubmitLocal(false,31,41).get();
-        Check(failure.status==Status::storage_error && failure.error!=0 && failure.configuration==expected &&
-              Bytes(storage.File())==legacy,"Failed atomic migration preserves legacy bytes and reports actual storage error");
+        ConfigurationStore store(storage.Directory());
+        Check(store.Committed().configuration==expected && Bytes(storage.File())==legacy,"Opening an old file does not rewrite it");
+        auto next=expected; next.paused=false; next.border_width_dip=31;
+        {
+            auto held=DenyReplacement(storage.File());
+            auto failure=SaveAppearance(store,next);
+            Check(failure.status==Status::storage_error && failure.error!=0 && failure.configuration==expected &&
+                  Bytes(storage.File())==legacy,"Failed atomic migration preserves legacy bytes and reports the error");
+        }
+        next.revision=42;
+        auto saved=SaveAppearance(store,next);
+        Check(saved.status==Status::saved && saved.configuration==next && storage.Load().configuration==next &&
+              Bytes(storage.File())[4]==configuration_schema,"The first save writes the current schema");
     }
-    auto saved=server.SubmitLocal(false,31,41).get();
-    Check(saved.status==Status::saved && saved.configuration.revision==42 && !saved.configuration.paused &&
-          Bytes(storage.File()).size()>120,"First acknowledged mutation atomically upgrades to length-framed schema3");
-    server.Stop();
-    ConfigurationServer restarted({storage.Directory(),suffix,Self()});
-    Check(restarted.Snapshot()==saved.configuration,"Restart sees the acknowledged schema3 migration");
     auto invalid=legacy; Put(invalid,20,std::bit_cast<std::uint32_t>(65.f),4); Checksum(invalid);
     Write(storage.File(),invalid);
     Check(storage.Load().state==StorageState::corrupt && Bytes(storage.File())==invalid &&
@@ -138,53 +139,34 @@ void Migration(std::filesystem::path const& root) {
           Bytes(storage.File())==future,"Newer settings remain preserved and require explicit reset");
 }
 void Transactions(std::filesystem::path const& root) {
-    auto directory=root/L"appearance-ipc";
-    auto suffix=L"appearance-"+std::to_wstring(GetCurrentProcessId());
-    ConfigurationServer server({directory,suffix,Self()}); server.Start();
-    Message request; request.client=NewIdentity(); request.request_id=1;
-    auto snapshot=Exchange(server.Endpoint(),Self(),request);
-    auto command=snapshot; command.operation=Operation::mutate; command.request_id=2;
-    command.configuration=Original("spotify");
-    auto saved=Exchange(server.Endpoint(),Self(),command);
-    auto expected=command.configuration; expected.revision=1;
-    Check(saved.status==Status::saved && saved.configuration==expected,"Full appearance IPC acknowledgment follows durable semantic save");
-    Storage storage(directory);
-    Check(storage.Load().configuration==expected && Bytes(storage.File()).size()>120,"All appearance values persist in bounded schema3 disk format");
-    Check(Exchange(server.Endpoint(),Self(),command)==saved,"Full appearance retry remains idempotent");
-    auto reused=command; reused.configuration.yarn_argb=0xff001122;
-    Check(Exchange(server.Endpoint(),Self(),reused).status==Status::invalid,"Request dedup includes color and entire appearance");
-    auto local=server.SubmitLocal(true,40,1).get();
-    expected.paused=true; expected.border_width_dip=40; expected.revision=2;
-    Check(local.status==Status::saved && local.configuration==expected,"Legacy pause/width host wrapper preserves every current appearance field");
-    auto stale=server.SubmitLocal(false,20,1).get();
-    Check(stale.status==Status::conflict && stale.configuration==expected,"Legacy wrapper cannot overwrite newer appearance under stale revision");
-    auto next=Original("notes"); next.revision=2; next.stitch_rows=8; next.yarn_argb=0xff228833;
+    Storage storage(root/L"appearance");
     {
-        Handle lock(CreateFileW(storage.File().c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr));
-        auto original=Bytes(storage.File());
-        auto failure=server.SubmitLocal(next).get();
-        Check(failure.status==Status::storage_error && failure.error!=0 && failure.configuration==expected &&
-              server.Snapshot()==expected && Bytes(storage.File())==original,
-              "Appearance failed-write acknowledgment preserves committed and disk values");
+        ConfigurationStore store(storage.Directory());
+        auto expected=Original("spotify");
+        auto saved=SaveAppearance(store,expected);
+        expected.revision=1;
+        Check(saved.status==Status::saved && saved.configuration==expected && storage.Load().configuration==expected,
+              "Every appearance value is saved");
+        auto invalid=expected; invalid.design_id="not-authored";
+        Check(SaveAppearance(store,invalid).status==Status::invalid && store.Committed().configuration==expected,
+              "An unknown design is rejected without changing the current appearance");
+        expected=Original("notes"); expected.stitch_rows=8; expected.yarn_argb=0xff228833;
+        Check(SaveAppearance(store,expected).status==Status::saved,"A complete appearance change is saved");
+        expected.revision=2;
+        store.Stop();
+        Check(ConfigurationStore(storage.Directory()).Committed().configuration==expected,
+              "Restart retains complete original design, style, gauge and yarn color");
     }
-    auto changed=server.SubmitLocal(next).get(); next.revision=3;
-    Check(changed.status==Status::saved && changed.configuration==next,"Full local overload commits appearance with expected revision");
-    auto invalid=next; invalid.design_id="not-authored";
-    Check(server.SubmitLocal(invalid).get().status==Status::invalid && server.Snapshot()==next,
-          "Host validation rejects unknown design without changing the current appearance");
-    server.Stop();
-    ConfigurationServer replacement({directory,suffix,Self()}); replacement.Start();
-    Check(replacement.Snapshot()==next,"Restart retains complete original design, style, gauge and yarn color");
-    Check(Exchange(replacement.Endpoint(),Self(),command).status==Status::wrong_instance,
-          "Appearance retry cannot cross server-instance restart");
     auto malformed=Bytes(storage.File()); Put(malformed,12+108,64,4); Checksum(malformed);
     Write(storage.File(),malformed);
     Check(storage.Load().state==StorageState::corrupt && storage.Load().configuration==Configuration{},
-          "Malformed schema3 appearance ID is rejected to valid recovery defaults, not leaked into IPC");
+          "Malformed schema3 appearance ID is rejected to valid recovery defaults, not published");
     malformed=Bytes(storage.File()); Put(malformed,12+108,5,4); malformed[12+112]='x'; Checksum(malformed);
     Write(storage.File(),malformed);
     Check(storage.Load().state==StorageState::corrupt,"Unknown or noncanonical disk ID is rejected even with a correct CRC");
-    replacement.Stop();
+}
+configuration::CatalogueSnapshot NoImports() {
+    return std::make_shared<const imports::ImportCatalogue>();
 }
 struct PreviewViews {
     std::mutex mutex;
@@ -209,7 +191,7 @@ void ProductionPreview() {
     for (std::size_t i=0;i<designs::ws_design_theme_count();++i) {
         auto theme=designs::ws_design_theme_at(i);
         auto value=Original(theme->id); value.border_width_dip=16; value.stitch_rows=6; value.yarn_argb=theme->base_argb;
-        auto generation=worker.Submit(value); auto result=views.Wait(generation);
+        auto generation=worker.Submit(value,NoImports()); auto result=views.Wait(generation);
         Check(result->error.empty() && result->configuration==value && result->image.width==432 &&
               result->image.height==172 && result->image.pixels.size()==432u*172u,
               "All original designs render into bounded native BGRA preview pixels on the MTA worker");
@@ -243,7 +225,7 @@ void PreviewCoalescing() {
             return knitting::RasterImage{1,1,4,{0xff123456}};
         }};
     });
-    worker.Submit(Configuration{});
+    worker.Submit(Configuration{},NoImports());
     {
         std::unique_lock lock(mutex);
         Check(wake.wait_for(lock,std::chrono::seconds(10),[&]{return entered;}),"Preview starts bounded first worker job");
@@ -252,7 +234,7 @@ void PreviewCoalescing() {
     for (unsigned i=0;i<70;++i) {
         final=Original(i%2?"finder":"spotify"); final.border_width_dip=2.f+.5f*static_cast<float>(i);
         final.stitch_rows=1.5f+.5f*static_cast<float>(i%22); final.yarn_argb=0xff000000u+i*0x10101u;
-        latest=worker.Submit(final);
+        latest=worker.Submit(final,NoImports());
     }
     { std::lock_guard lock(mutex); released=true; wake.notify_all(); }
     auto result=views.Wait(latest); worker.Stop();
@@ -273,15 +255,15 @@ void PreviewFailureRecovery() {
         }};
     });
     Configuration configuration;
-    const auto failed=views.Wait(worker.Submit(configuration));
+    const auto failed=views.Wait(worker.Submit(configuration,NoImports()));
     Check(failed->configuration==configuration && failed->error==L"Injected snapshot render failure" &&
         failed->image.pixels.empty(),"Failed snapshot render publishes its current generation as an error");
     configuration.yarn_argb=0xff223344;
-    const auto recovered=views.Wait(worker.Submit(configuration));
+    const auto recovered=views.Wait(worker.Submit(configuration,NoImports()));
     Check(recovered->error.empty() && recovered->configuration==configuration &&
         recovered->image.pixels==std::vector<std::uint32_t>{0xff123456} && sessions==2 && renders==2,
         "Next preview request creates a fresh snapshot session after render failure and publishes its pixels");
-    const auto reused=views.Wait(worker.Submit(configuration));
+    const auto reused=views.Wait(worker.Submit(configuration,NoImports()));
     worker.Stop();
     Check(reused->error.empty() && reused->image.pixels==recovered->image.pixels && sessions==2 && renders==3,
         "Successful replacement snapshot session persists for later preview requests");
@@ -292,11 +274,11 @@ void ProductionSliderBounds() {
     for (float width:{2.f,64.f}) {
         for (float rows:{1.5f,12.f}) {
             for (char const* id:{"","finder","spotify","notes"}) {
-                Configuration configuration;
+                Configuration configuration; configuration.design_selection=DesignSelection::plain;
                 if (*id) configuration=Original(id);
                 configuration.border_width_dip=width; configuration.stitch_rows=rows;
                 configuration.yarn_argb=0xff090df0;
-                auto result=views.Wait(worker.Submit(configuration));
+                auto result=views.Wait(worker.Submit(configuration,NoImports()));
                 Check(result->error.empty() && result->configuration==configuration &&
                       result->image.width==400+static_cast<unsigned>(2*width) &&
                       result->image.height==140+static_cast<unsigned>(2*width) &&

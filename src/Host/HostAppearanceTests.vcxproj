@@ -19,36 +19,20 @@
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
   <ItemDefinitionGroup>
     <ClCompile>
-      <RuntimeLibrary Condition="'$(Configuration)' == 'Debug'">MultiThreadedDebug</RuntimeLibrary>
-      <RuntimeLibrary Condition="'$(Configuration)' != 'Debug'">MultiThreaded</RuntimeLibrary>
+      <RuntimeLibrary Condition="'$(Configuration)' == 'Debug'">MultiThreadedDebugDLL</RuntimeLibrary>
+      <RuntimeLibrary Condition="'$(Configuration)' != 'Debug'">MultiThreadedDLL</RuntimeLibrary>
       <ExceptionHandling>Sync</ExceptionHandling>
     </ClCompile>
     <Link><SubSystem>Console</SubSystem><AdditionalDependencies>dxgi.lib;d3d11.lib;d2d1.lib;windowscodecs.lib;ole32.lib;shell32.lib;%(AdditionalDependencies)</AdditionalDependencies></Link>
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="AppearanceTests.cpp" />
-    <ClCompile Include="..\Settings\Preview.cpp" />
-    <ClCompile Include="..\Applications\AppIdentity.cpp" />
-    <ClCompile Include="..\Applications\EligibilityPreferences.cpp" />
-    <ClCompile Include="..\Applications\WindowOwnerMetadata.cpp" />
-    <ClCompile Include="..\Applications\ProcessMetadata.cpp" />
-    <ClCompile Include="..\Colorways\Recolor.cpp" />
     <ClCompile Include="..\Colorways\Resolver.cpp" />
     <ClCompile Include="..\Colorways\WindowsMappings.cpp" />
-    <ClCompile Include="..\IconYarn\IconMotif.cpp" />
-    <ClCompile Include="..\IconYarn\IconPalette.cpp" />
-    <ClCompile Include="..\Knitting\KnitTile.cpp" />
-    <ClCompile Include="..\Knitting\Chart.cpp" />
-    <ClCompile Include="..\Knitting\knit_math.c"><CompileAs>CompileAsC</CompileAs></ClCompile>
-    <ClCompile Include="..\Rendering\KnitPreparation.cpp" />
-    <ClCompile Include="..\Designs\Catalogue.c"><CompileAs>CompileAsC</CompileAs></ClCompile>
   </ItemGroup>
-  <ItemGroup><ProjectReference Include="WindowSweaters.Host.Configuration.vcxproj"><Project>{D6DD6E18-4E6F-4524-BD4B-4F4D0C027503}</Project></ProjectReference></ItemGroup>
-  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ItemGroup>
-    <ClCompile Include="..\Rendering\GpuShader.cpp" />
-    <ClCompile Include="..\Rendering\KnitAssembler.cpp" />
-    <ClCompile Include="..\Rendering\GpuSnapshot.cpp" />
+    <ProjectReference Include="..\Configuration\WindowSweaters.Configuration.vcxproj"><Project>{2D727CBB-89D4-47D2-A630-0212AF370E26}</Project></ProjectReference>
+    <ProjectReference Include="..\Settings\WindowSweaters.Settings.Core.vcxproj"><Project>{78D7C86B-22BD-4E54-8C2A-62D180D83711}</Project></ProjectReference>
   </ItemGroup>
-  <Import Project="..\Rendering\KnitShader.targets" />
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

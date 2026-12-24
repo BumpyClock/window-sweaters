@@ -66,8 +66,8 @@ foreach ($relative in @($paths | Sort-Object)) {
     }
     $files += [ordered]@{ Path = $relative; SHA256 = $hash }
 }
-foreach ($required in @('LICENSE', 'NOTICE.md', 'WindowSweaters.sln', 'src/Host/WindowSweaters.Host.vcxproj',
-    'src/Settings/WindowSweaters.Settings.vcxproj', 'scripts/build.ps1', 'scripts/package.ps1',
+foreach ($required in @('LICENSE', 'NOTICE.md', 'WindowSweaters.sln', 'src/App/WindowSweaters.vcxproj',
+    'scripts/build.ps1', 'scripts/package.ps1',
     'packaging/Package.appxmanifest', 'packaging/WindowSweaters.Package.wapproj', 'packaging/Get-SourceInventory.ps1')) {
     if ($required -notin $files.Path) { throw "Missing required corresponding source: $required" }
 }

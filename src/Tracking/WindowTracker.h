@@ -27,7 +27,6 @@ struct TrackerConfig {
     TrackingMode mode{TrackingMode::Production};
     HWND fixtureTarget{};
     std::optional<WindowIdentity> initialFixtureIdentity;
-    std::vector<std::wstring> excludedClasses;
     std::size_t maxTargets{512};
     std::vector<WindowSelection> selectedTargets;
 };

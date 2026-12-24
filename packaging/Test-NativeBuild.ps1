@@ -37,7 +37,7 @@ foreach ($file in $receipt.Outputs) {
         throw "Native build output changed: $($file.Path). Rebuild before packaging."
     }
 }
-foreach ($required in @('WindowSweaters.Host.exe', 'WindowSweaters.Settings.exe', 'resources.pri')) {
+foreach ($required in @('WindowSweaters.exe', 'resources.pri')) {
     if (!$seen.ContainsKey($required)) { throw "Missing native build output receipt: $required" }
 }
 $receipt

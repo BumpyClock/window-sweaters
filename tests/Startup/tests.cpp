@@ -169,20 +169,18 @@ namespace
     {
         auto backend = std::make_shared<FakeBackend>();
         FakePreferenceStore store{DesiredPreference::On};
-        Controller host(backend, Consumer::HostReadOnly, store.committed);
+        Controller launched(backend, store.committed);
         Check(backend->requests.empty(), "Construction with saved On never enables startup");
-        Check(host.GetSnapshot().savedDesired == DesiredPreference::On &&
-            !host.GetSnapshot().lastObservation, "No successful default observation");
-        Check(host.RequestUserChange(DesiredPreference::On, UserIntent::SettingsGesture).status ==
-            SubmissionStatus::ReadOnly, "Host cannot use Settings gesture marker to mutate");
-        Check(host.ReadState().status == SubmissionStatus::Accepted, "Host may read");
+        Check(launched.GetSnapshot().savedDesired == DesiredPreference::On &&
+            !launched.GetSnapshot().lastObservation, "No successful default observation");
+        Check(launched.ReadState().status == SubmissionStatus::Accepted, "Reading needs no gesture");
         backend->Apply(0);
-        auto completion = Take(host);
+        auto completion = Take(launched);
         Check(completion.result.state == OsState::Disabled &&
-            host.GetSnapshot().savedDesired == DesiredPreference::On && backend->mutationCalls == 0,
+            launched.GetSnapshot().savedDesired == DesiredPreference::On && backend->mutationCalls == 0,
             "Saved On plus effective Disabled remains distinct on launch/read");
 
-        Controller settings(backend, Consumer::SettingsUserActions, store.committed);
+        Controller settings(backend, store.committed);
         Check(settings.RequestUserChange(DesiredPreference::On, UserIntent::None).status ==
             SubmissionStatus::ExplicitIntentRequired, "No launch/default/reconnect intent can enable");
         Check(backend->requests.size() == 1, "Rejected intent does not reach backend");
@@ -208,7 +206,7 @@ namespace
         Check(store.Save(DesiredPreference::Off), "Isolated save succeeds");
         settings.SetSavedPreference(store.committed);
         Check(settings.GetSnapshot().savedDesired == DesiredPreference::Off, "Committed preference can be mirrored");
-        Controller reopened(backend, Consumer::SettingsUserActions, store.committed);
+        Controller reopened(backend, store.committed);
         Check(reopened.GetSnapshot().savedDesired == DesiredPreference::Off &&
             backend->requests.size() == 3, "Reopen restores saved preference with no OS action");
     }
@@ -216,7 +214,7 @@ namespace
     void RepeatedRequestsAndOverrides()
     {
         auto backend = std::make_shared<FakeBackend>();
-        Controller settings(backend, Consumer::SettingsUserActions);
+        Controller settings(backend);
         for (int repeat = 0; repeat != 16; ++repeat)
         {
             Check(settings.RequestUserChange(DesiredPreference::On, UserIntent::SettingsGesture).status ==
@@ -251,7 +249,7 @@ namespace
     void BoundedMailboxAndStaleResults()
     {
         auto backend = std::make_shared<FakeBackend>();
-        Controller controller(backend, Consumer::SettingsUserActions);
+        Controller controller(backend);
         auto const first = controller.ReadState();
         Check(first.status == SubmissionStatus::Accepted && first.generation == 1, "First generation admitted");
         for (int i = 0; i != 10000; ++i)
@@ -280,7 +278,7 @@ namespace
     void CancellationAndShutdown()
     {
         auto backend = std::make_shared<FakeBackend>();
-        Controller controller(backend, Consumer::SettingsUserActions, DesiredPreference::On);
+        Controller controller(backend, DesiredPreference::On);
         Check(controller.ReadState().status == SubmissionStatus::Accepted, "Cancellation read admitted");
         controller.CancelPending();
         controller.CancelPending();
@@ -304,7 +302,7 @@ namespace
             SubmissionStatus::Stopped, "Stopped controller accepts no mutation");
 
         {
-            Controller destroyed(backend, Consumer::HostReadOnly);
+            Controller destroyed(backend);
             Check(destroyed.ReadState().status == SubmissionStatus::Accepted, "Destruction read admitted");
         }
         Check(backend->requests[2].operation->cancelCalls == 1, "Destructor requests cancellation");
@@ -315,7 +313,7 @@ namespace
     void FailuresAndInlineCompletion()
     {
         auto backend = std::make_shared<FakeBackend>();
-        Controller controller(backend, Consumer::SettingsUserActions, DesiredPreference::On);
+        Controller controller(backend, DesiredPreference::On);
         Check(controller.ReadState().status == SubmissionStatus::Accepted, "Failure read admitted");
         backend->Complete(0, {Outcome::Failed, OsState::Unknown, static_cast<std::int32_t>(0x80070005u)});
         auto const failed = Take(controller);
@@ -338,7 +336,7 @@ namespace
         Check(Take(controller).result.outcome == Outcome::Failed, "Null operation cannot leave controller stuck");
 
         auto otherBackend = std::make_shared<FakeBackend>();
-        Controller second(otherBackend, Consumer::HostReadOnly);
+        Controller second(otherBackend);
         Check(second.ReadState().status == SubmissionStatus::Accepted, "OS-side cancel read admitted");
         otherBackend->Complete(0, {Outcome::Cancelled, OsState::Unknown});
         Check(Take(second).result.outcome == Outcome::Cancelled, "OS cancellation distinct from failure");
@@ -347,7 +345,7 @@ namespace
     void ConcurrentAdmission()
     {
         auto backend = std::make_shared<FakeBackend>();
-        Controller controller(backend, Consumer::HostReadOnly);
+        Controller controller(backend);
         std::atomic<unsigned> accepted{};
         std::array<std::thread, 16> threads;
         for (auto& thread : threads)
@@ -366,7 +364,7 @@ namespace
     void CancellationDuringSubmission()
     {
         auto backend = std::make_shared<FakeBackend>();
-        Controller controller(backend, Consumer::HostReadOnly);
+        Controller controller(backend);
         backend->beforeReturn = [&] { controller.CancelPending(); };
         Check(controller.ReadState().status == SubmissionStatus::Accepted, "Cancel before handle installation accepted");
         Check(backend->requests[0].operation->cancelCalls == 1 &&
@@ -387,7 +385,7 @@ namespace
         UINT32 length{};
         Check(GetCurrentPackageFullName(&length, nullptr) == APPMODEL_ERROR_NO_PACKAGE,
             "Native test must run unpackaged; never mutate real StartupTask state");
-        Controller native(Consumer::HostReadOnly, DesiredPreference::On);
+        Controller native(DesiredPreference::On);
         Check(native.ReadState().status == SubmissionStatus::Accepted, "Native read is asynchronous");
         auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
         std::optional<Completion> completion;

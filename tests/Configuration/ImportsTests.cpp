@@ -1,14 +1,12 @@
+#include "..\..\src\Configuration\ConfigurationRecord.h"
+#include "..\..\src\Configuration\ConfigurationStore.h"
 #include "..\..\src\Configuration\Storage.h"
-#include "..\..\src\Configuration\Pipe.h"
 #include "..\..\src\Settings\Session.h"
 #include "..\..\src\Settings\Preview.h"
 #include "..\..\src\Host\Appearance.h"
 #include "TestSupport.h"
-#include <atomic>
-#include <condition_variable>
+#include <objbase.h>
 #include <fstream>
-#include <mutex>
-#include <thread>
 
 namespace {
 using namespace window_sweaters;
@@ -31,15 +29,7 @@ applications::RunningApplicationWindow Window(std::uintptr_t hwnd,wchar_t const*
     auto resolved=applications::ResolveMetadata(applications::NoPackagedIdentity{},applications::ExecutablePath{path});
     return {*token,std::make_shared<const applications::MetadataResult>(std::move(resolved))};
 }
-Message Observe(ConfigurationServer& server,Message request={}) {
-    if (EmptyIdentity(request.client)) request.client=NewIdentity();
-    request.operation=Operation::snapshot; request.error=0; request.status=Status::saved; ++request.request_id;
-    return Exchange(server.Endpoint(),Self(),request);
-}
-Message Edit(ConfigurationServer& server,Message base,ImportMutation mutation) {
-    base.operation=Operation::imports; base.status=Status::saved; base.error=0; ++base.request_id;
-    base.import_edit=std::move(mutation); return Exchange(server.Endpoint(),Self(),base);
-}
+EditResult Import(ConfigurationStore& store,ImportMutation mutation) { return Save(store,std::move(mutation)); }
 void Png(std::filesystem::path const& file,std::uint32_t first=0xffe02152u) {
     knitting::RasterImage image;
     image.width=2; image.height=2; image.stride=8;
@@ -58,50 +48,37 @@ void Persistence(std::filesystem::path const& root) {
     std::string stable;
     std::uint64_t high=0;
     {
-        ConfigurationServer server({directory,L"imports-"+std::to_wstring(GetCurrentProcessId()),Self()}); server.Start();
-        server.PublishApplications({first,second,unique});
-        auto initial=Observe(server);
-        auto added=Edit(server,initial,AddPng{"literal",png.native()});
-        Check(added.status==Status::saved && added.response_to==Operation::imports &&
-            std::get<AddPng>(added.import_edit).path==png.native(),"Actual typed pipe acknowledges the exact local PNG operation");
-        auto owned=server.OwnedSnapshot();
-        auto const& asset=owned.catalogue->Charts()[0]; stable=asset.Id(); high=asset.ContentRevision();
+        ConfigurationStore store(directory);
+        store.PublishApplications({first,second,unique});
+        auto added=Import(store,AddPng{"literal",png.native()});
+        Check(added.status==Status::saved && added.configuration.imports.charts.size()==1,"A local PNG is imported");
+        const auto owned=store.Committed().catalogue;
+        auto const& asset=owned->Charts()[0]; stable=asset.Id(); high=asset.ContentRevision();
         Check(high==1 && asset.Data().Cells()[0]==0xffe02152u && asset.Data().Cells()[1]==0xff37d0a6u &&
-            asset.Data().Cells()[2]==0,"Host validated PNG preserves literal cells and base-alpha sentinel");
-        Check(Encode(Observe(server,added)).size()<1024 && Bytes(Storage(directory).File()).size()>100,
-            "Observation carries headers, not encoded PNG blobs");
+            asset.Data().Cells()[2]==0,"Imported PNG preserves literal cells and base-alpha sentinel");
         auto before=Bytes(Storage(directory).File());
-        auto invalid=Edit(server,added,ReplacePng{stable,bad.native(),{}});
+        auto invalid=Import(store,ReplacePng{stable,bad.native(),{}});
         Check(invalid.status==Status::invalid && !invalid.import_failure.reason.empty() &&
             invalid.configuration==added.configuration && Bytes(Storage(directory).File())==before &&
-            server.OwnedSnapshot().catalogue==owned.catalogue,"Invalid replacement preserves disk bytes, immutable catalogue and saved revision");
-        auto duplicate=Edit(server,Observe(server,invalid),AddPng{"literal",replacement.native()});
+            store.Committed().catalogue==owned,"Invalid replacement preserves disk bytes, immutable catalogue and saved revision");
+        auto duplicate=Import(store,AddPng{"literal",replacement.native()});
         Check(duplicate.status==Status::invalid && duplicate.import_failure.code==static_cast<unsigned>(imports::ErrorCode::DuplicateName)+1,
             "Duplicate semantic name requires explicit replacement");
-        auto selected=Edit(server,Observe(server,duplicate),SelectPng{stable});
-        auto manual=integration::ImportedAppearance(selected.configuration.imports,server.OwnedSnapshot().catalogue);
+        auto selected=Import(store,SelectPng{stable});
+        auto manual=integration::ImportedAppearance(selected.configuration.imports,store.Committed().catalogue);
         auto tile=host::MakeAppearance(selected.configuration,&manual);
         Check(tile.chart && tile.chart->argbCells==std::vector<std::uint32_t>{0xffe02152u,0xff37d0a6u,0,0xffe02152u},
-            "Actual Host appearance adapter consumes manually selected imported PNG without recoloring");
+            "The border appearance adapter consumes manually selected imported PNG without recoloring");
         auto previewConfig=selected.configuration;
         previewConfig.base_override=true;
         const auto preview=settings::MakeAppearance(previewConfig,&manual);
         Check(preview.chart && preview.chart->argbCells==tile.chart->argbCells &&
             preview.baseArgb==previewConfig.base_override_argb,
             "A selected PNG keeps its literal preview yarns when the base changes");
-        auto request=Observe(server,selected); request.operation=Operation::imports; ++request.request_id;
-        request.import_edit=ReplacePng{stable,replacement.native(),{}};
-        auto changed=Exchange(server.Endpoint(),Self(),request);
-        auto retried=Exchange(server.Endpoint(),Self(),request);
-        Check(changed.status==Status::saved && retried.configuration==changed.configuration &&
-            changed.configuration.imports.charts[0].id==stable && changed.configuration.imports.charts[0].revision==2,
-            "Changed content retains asset identity and exact request retry deduplicates one durable revision");
-        request.import_edit=RemovePng{stable};
-        Check(Exchange(server.Endpoint(),Self(),request).status==Status::invalid,
-            "Request ID cannot be reused for a different typed import edit");
-        auto stale=selected; stale.request_id=changed.request_id+10;
-        Check(Edit(server,stale,RemovePng{stable}).status==Status::conflict,"Displayed-revision CAS rejects stale import removal");
-        auto rules=Edit(server,Observe(server,changed),SetRulesText{"# keep spelling\nPlayer = #224466\nUnique = #113355 literal\nMissing = #abcdef\n"});
+        auto changed=Import(store,ReplacePng{stable,replacement.native(),{}});
+        Check(changed.status==Status::saved && changed.configuration.imports.charts[0].id==stable &&
+            changed.configuration.imports.charts[0].revision==2,"Changed content retains asset identity");
+        auto rules=Import(store,SetRulesText{"# keep spelling\nPlayer = #224466\nUnique = #113355 literal\nMissing = #abcdef\n"});
         Check(rules.status==Status::saved && rules.configuration.imports.diagnostics.size()==3 &&
             rules.configuration.imports.diagnostics[0].match==RuleMatch::ambiguous &&
             rules.configuration.imports.diagnostics[0].candidates.size()==2 &&
@@ -110,14 +87,14 @@ void Persistence(std::filesystem::path const& root) {
             rules.configuration.imports.bindings[0].application==uniqueIdentity,
             "Authoritative executable metadata exposes ambiguous and unmatched rules; only exact unique identity binds");
         auto byApp=rules.configuration; byApp.design_selection=DesignSelection::by_app;
-        auto configured=server.SubmitLocal(byApp).get();
-        auto personal=integration::ImportedAppearance(configured.configuration.imports,server.OwnedSnapshot().catalogue);
+        auto configured=SaveAppearance(store,byApp);
+        auto personal=integration::ImportedAppearance(configured.configuration.imports,store.Committed().catalogue);
         auto app=host::MakeAppearance(configured.configuration,uniqueIdentity,{},colorways::AutomaticAppearance{
             0xff445566u,0xffeeeeeeu,0xffedae49u},{},&personal);
         Check(app.baseArgb==0xff113355u && app.chart && app.chart->semanticId==stable &&
             app.chart->argbCells[0]==0xff1357a9u,"Personal bound chart and color override icon proposal with literal PNG RGB");
-        auto player=Edit(server,Observe(server,rules),SetAppColor{playerIdentity,0xff214365u,{}});
-        auto plain=integration::ImportedAppearance(player.configuration.imports,server.OwnedSnapshot().catalogue);
+        auto player=Import(store,SetAppColor{playerIdentity,0xff214365u,{}});
+        auto plain=integration::ImportedAppearance(player.configuration.imports,store.Committed().catalogue);
         auto plainApp=host::MakeAppearance(player.configuration,playerIdentity,{},colorways::AutomaticAppearance{
             0xff777777u,0xffeeeeeeu,0xffedae49u},{},&plain);
         Check(plainApp.baseArgb==0xff214365u && !plainApp.chart,"Typed per-app color omission binds explicit PlainPattern, not icon fallback");
@@ -138,16 +115,14 @@ void Persistence(std::filesystem::path const& root) {
         auto explicitImport=host::MakeAppearance(manualImport,uniqueIdentity,{},std::nullopt,{},&plain);
         Check(explicitImport.baseArgb==0xff113355u && explicitImport.chart && explicitImport.chart->semanticId==stable &&
             explicitImport.chart->argbCells[0]==0xff1357a9u,"Selected manual PNG wins global pattern with personal base color and literal user yarn");
-        auto fresh=Observe(server,player);
-        auto appearance=fresh.configuration; appearance.imports={}; appearance.stitch_rows=7.f;
-        auto preserved=server.SubmitLocal(appearance).get();
-        Check(preserved.status==Status::saved && preserved.configuration.imports==fresh.configuration.imports,
-            "Stale full-appearance values cannot erase committed imports");
-        auto blocked=Edit(server,Observe(server,fresh),RemovePng{stable});
-        Check(blocked.status==Status::invalid && server.OwnedSnapshot().catalogue->FindById(stable),
+        auto taller=player.configuration; taller.stitch_rows=7.f;
+        Check(SaveAppearance(store,taller).configuration.imports==player.configuration.imports,
+            "Appearance edits leave imports alone");
+        auto blocked=Import(store,RemovePng{stable});
+        Check(blocked.status==Status::invalid && store.Committed().catalogue->FindById(stable),
             "Removing a non-built-in chart referenced by saved rules fails before mutation");
-        auto clear=Edit(server,Observe(server,blocked),SetRulesText{"Player = #224466\nUnique = #113355\nMissing = #abcdef\n"});
-        auto removed=Edit(server,clear,RemovePng{stable});
+        Import(store,SetRulesText{"Player = #224466\nUnique = #113355\nMissing = #abcdef\n"});
+        auto removed=Import(store,RemovePng{stable});
         Check(removed.status==Status::saved && removed.configuration.imports.charts.empty() &&
             removed.configuration.imports.high_water==2 && removed.configuration.imports.selected_id.empty(),
             "Final asset removal retains catalogue high-water and safely clears manual selection");
@@ -156,38 +131,26 @@ void Persistence(std::filesystem::path const& root) {
         Check(restored.state==StorageState::ready && restored.configuration==removed.configuration &&
             restored.catalogue->Charts().empty() && restored.catalogue->RevisionHighWater()==2 &&
             Bytes(Storage(directory).File())==before,"Restart restores exact bindings, diagnostics and empty high-water without startup rewrite");
-        server.Stop();
     }
-    ConfigurationServer restarted({directory,L"imports-restart-"+std::to_wstring(GetCurrentProcessId()),Self()}); restarted.Start();
+    ConfigurationStore restarted(directory);
     restarted.PublishApplications({unique});
-    auto loaded=Observe(restarted);
-    Check(loaded.configuration.imports.diagnostics[0].match==RuleMatch::ambiguous &&
-        loaded.configuration.imports.diagnostics[0].candidates.size()==2,"Restart does not rebind an originally ambiguous rule to currently unique metadata");
-    auto readded=Edit(restarted,loaded,AddPng{"literal",png.native()});
+    const auto loaded=restarted.Committed().configuration;
+    Check(loaded.imports.diagnostics[0].match==RuleMatch::ambiguous &&
+        loaded.imports.diagnostics[0].candidates.size()==2,"Restart does not rebind an originally ambiguous rule to currently unique metadata");
+    auto readded=Import(restarted,AddPng{"literal",png.native()});
     Check(readded.status==Status::saved && readded.configuration.imports.charts[0].id==stable &&
         readded.configuration.imports.charts[0].revision==3 && readded.configuration.imports.high_water>high,
         "Remove all, restart, reimport same pixels allocates a strictly increasing numeric revision");
     auto rulefile=directory/L"rules.txt"; Write(rulefile,"Unique = #010203 literal\n");
-    auto fromFile=Edit(restarted,readded,ReadRulesFile{rulefile.native()});
+    auto fromFile=Import(restarted,ReadRulesFile{rulefile.native()});
     Check(fromFile.status==Status::saved && fromFile.configuration.imports.document=="Unique = #010203 literal\n",
         "Native local rules-file operation reads, validates and persists exact declarative text");
-    auto missing=Edit(restarted,fromFile,AddPng{"absent",(directory/L"absent.png").native()});
-    Check(missing.status==Status::invalid && !missing.import_failure.reason.empty(),"Missing local PNG produces explicit error and preserves previous acknowledgement");
-    auto invalidRules=Edit(restarted,Observe(restarted,missing),SetRulesText{"Unique = #bad\n"});
+    auto missing=Import(restarted,AddPng{"absent",(directory/L"absent.png").native()});
+    Check(missing.status==Status::invalid && !missing.import_failure.reason.empty(),"Missing local PNG produces explicit error and preserves the saved imports");
+    auto invalidRules=Import(restarted,SetRulesText{"Unique = #bad\n"});
     Check(invalidRules.status==Status::invalid && invalidRules.import_failure.line==1 &&
         invalidRules.configuration.imports.document==fromFile.configuration.imports.document,
         "Invalid declarative edit preserves prior document and per-rule diagnostics");
-    auto wire=Encode(Observe(restarted,invalidRules));
-    Message decoded; Check(Decode(wire,decoded),"Bounded metadata snapshot validates");
-    auto malformed=wire; malformed[8]=std::byte{0xff};
-    Check(!Decode(malformed,decoded),"Malformed import-aware aggregate frame rejected");
-    wire=Encode(missing); wire.pop_back(); Check(!Decode(wire,decoded),"Truncated typed import acknowledgement rejected");
-    auto pointer=restarted.OwnedSnapshot().catalogue;
-    for (unsigned i=0;i<32;++i) {
-        (void)Observe(restarted,fromFile);
-        Check(restarted.OwnedSnapshot().catalogue==pointer,"Cheap IPC observation reuses immutable catalogue without redecoding or copying blobs");
-    }
-    restarted.Stop();
 }
 void LegacyStartupSchema(std::filesystem::path const& root,unsigned schema) {
     auto directory=root/(L"imports-schema"+std::to_wstring(schema)); Storage storage(directory);
@@ -202,7 +165,7 @@ void LegacyStartupSchema(std::filesystem::path const& root,unsigned schema) {
     auto bytes=Bytes(storage.File());
     std::uint32_t frameLength=0;
     for (unsigned i=0;i<4;++i) frameLength|=static_cast<unsigned char>(bytes[12+8+i])<<(8*i);
-    auto offset=12+frame_size;
+    auto offset=12+record_header_size;
     while (offset<12+frameLength) {
         std::uint32_t tag=0,size=0;
         for (unsigned i=0;i<4;++i) {
@@ -224,65 +187,34 @@ void LegacyStartupSchema(std::filesystem::path const& root,unsigned schema) {
     Check(storage.Load().state==StorageState::corrupt && storage.Save({})!=0 && Bytes(storage.File())==corrupt,
         "Invalid legacy startup migration preserves exact malformed file instead of inventing saved defaults");
 }
-struct Observations {
-    std::mutex mutex; std::condition_variable wake; std::vector<settings::ConnectionState> states;
-    void Add(settings::ConnectionState state) { std::lock_guard lock(mutex); states.push_back(std::move(state)); wake.notify_all(); }
-    template<class P> settings::ConnectionState Wait(P predicate) {
-        std::unique_lock lock(mutex);
-        Check(wake.wait_for(lock,std::chrono::seconds(15),[&] {
-            return std::any_of(states.begin(),states.end(),predicate);
-        }),"Production settings Session publishes expected import state");
-        for (auto i=states.rbegin();i!=states.rend();++i) if (predicate(*i)) return *i;
-        throw std::runtime_error("Missing import observation");
-    }
-};
 void SessionCases(std::filesystem::path const& root) {
     auto directory=root/L"imports-session"; std::filesystem::create_directories(directory);
     auto png=directory/L"session.png"; Png(png);
-    ConfigurationServer server({directory,L"imports-session-"+std::to_wstring(GetCurrentProcessId()),Self()}); server.Start();
-    Observations observed; std::atomic<unsigned> launches{},attempts{};
-    settings::SessionTransport transport;
-    transport.exchange=[&](Message const& request,HANDLE cancel) {
-        auto response=Exchange(server.Endpoint(),Self(),request,cancel);
-        if (request.operation==Operation::imports) {
-            auto attempt=++attempts;
-            if (attempt==1) throw std::runtime_error("Lost committed import acknowledgement");
-            if (attempt==2) response.response_to=Operation::mutate;
-        }
-        return response;
-    };
-    transport.start_host=[&] { ++launches; return false; };
-    settings::Session session({true,directory,L"imports-session-"+std::to_wstring(GetCurrentProcessId())},
-        [&](auto state) { observed.Add(std::move(state)); },transport);
-    auto displayed=observed.Wait([](auto const& s) {return s.connected && s.configuration_authoritative && !s.pending;});
-    auto generation=session.Import(displayed,AddPng{"session",png.native()});
-    Check(generation!=0,"Production Session queues a typed import with displayed CAS/lease");
-    auto saved=observed.Wait([&](auto const& s) {
-        return s.connected && !s.pending && s.status==Status::saved && s.settled_edit_generation>=generation;
-    });
-    Check(saved.configuration.revision==1 && saved.configuration.imports.charts.size()==1 && attempts==3 && launches==0,
-        "Lost or wrong-operation import reply retries exact request ID; native Session confirms one durable commit and no host launch");
-    settings::DraftState draft;
-    Check(draft.Apply(saved).accepted && !draft.Pending(),"Existing draft reducer accepts confirmed import publication");
-    auto duplicate=session.Import(saved,AddPng{"session",png.native()});
-    auto rejected=observed.Wait([&](auto const& s) {return s.settled_edit_generation>=duplicate && s.status==Status::invalid;});
-    Check(!rejected.import_failure.reason.empty() && rejected.configuration==saved.configuration,
-        "Production Session exposes rejected import without optimistic committed label or replacing saved metadata");
-    session.Stop();
-    Check(Observe(server).configuration==saved.configuration,"Closing native Session leaves sole-writer Host and committed imports available");
-    server.Stop();
+    ConfigurationStore store(directory);
+    settings::Session session(store);
+    session.Submit(AddPng{"session",png.native()});
+    Check(session.Saving(settings::EditKind::imports) && session.Committed().imports.charts.empty(),
+        "An import is not shown as saved before it is validated");
+    Settle(session);
+    const auto saved=session.Committed();
+    Check(session.Outcome(settings::EditKind::imports).status==Status::saved && saved.imports.charts.size()==1 &&
+        session.Catalogue()->FindById(saved.imports.charts[0].id),"The saved import and its pixels reach the window together");
+    session.Submit(AddPng{"session",png.native()}); Settle(session);
+    Check(session.Outcome(settings::EditKind::imports).status==Status::invalid &&
+        !session.Outcome(settings::EditKind::imports).import_failure.reason.empty() && session.Committed()==saved,
+        "A rejected import reports its reason and keeps the saved imports");
 }
 void StorageFailureAndShadow(std::filesystem::path const& root) {
     auto directory=root/L"imports-storage-failure"; std::filesystem::create_directories(directory);
     auto png=directory/L"shadow.png",changed=directory/L"changed.png";
     Png(png); Png(changed,0xff102938u);
-    ConfigurationServer server({directory,L"imports-failure-"+std::to_wstring(GetCurrentProcessId()),Self()}); server.Start();
-    auto added=Edit(server,Observe(server),AddPng{"atelier-messages",png.native()});
-    Check(added.status==Status::saved,"Host imports explicit authored semantic-name shadow");
-    auto owned=server.OwnedSnapshot();
-    auto id=owned.catalogue->Charts()[0].Id();
+    ConfigurationStore store(directory);
+    auto added=Import(store,AddPng{"atelier-messages",png.native()});
+    Check(added.status==Status::saved,"An import may shadow an authored semantic name");
+    const auto owned=store.Committed().catalogue;
+    auto id=owned->Charts()[0].Id();
     auto cfg=added.configuration; cfg.design_selection=DesignSelection::original; cfg.design_id="messages";
-    integration::ImportedAppearance imported(cfg.imports,owned.catalogue);
+    integration::ImportedAppearance imported(cfg.imports,owned);
     auto shadow=host::MakeAppearance(cfg,&imported);
     auto source=designs::ws_design_chart_by_name("atelier-messages");
     Check(shadow.chart && shadow.chart->semanticId==id && shadow.chart->appearance.flags==source->flags &&
@@ -291,24 +223,21 @@ void StorageFailureAndShadow(std::filesystem::path const& root) {
     for (auto const& tile : {host::MakeAppearance(overridden,&imported),settings::MakeAppearance(overridden,&imported)})
         Check(tile.baseArgb==overridden.base_override_argb && tile.chart && tile.chart->semanticId==id &&
             tile.chart->argbCells==shadow.chart->argbCells && tile.chart->appearance==shadow.chart->appearance,
-            "Host and preview use the literal named PNG over the recolored built-in design");
+            "Borders and preview use the literal named PNG over the recolored built-in design");
     auto bytes=Bytes(Storage(directory).File());
-    Message replace=Observe(server,added); replace.operation=Operation::imports; ++replace.request_id;
-    replace.import_edit=ReplacePng{id,changed.native(),{}};
+    const ReplacePng replace{id,changed.native(),{}};
     {
-        Handle locked(CreateFileW(Storage(directory).File().c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,
-            OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr));
-        Check(bool(locked),"Deny replacement using an isolated storage reader");
-        auto failed=Exchange(server.Endpoint(),Self(),replace);
+        auto held=DenyReplacement(Storage(directory).File());
+        auto failed=Import(store,replace);
         Check(failed.status==Status::storage_error && failed.configuration==added.configuration &&
-            server.OwnedSnapshot().catalogue==owned.catalogue && Bytes(Storage(directory).File())==bytes,
-            "Failed durable import replacement retains exact old bytes, chart snapshot and acknowledgement");
+            store.Committed().catalogue==owned && Bytes(Storage(directory).File())==bytes,
+            "Failed import replacement retains the old file bytes and chart snapshot");
     }
-    auto retry=Exchange(server.Endpoint(),Self(),replace);
+    auto retry=Import(store,replace);
     Check(retry.status==Status::saved && retry.configuration.imports.charts[0].revision==2,
-        "Failed save consumes no asset/configuration revision; exact request retry can durably succeed");
-    auto removed=Edit(server,retry,RemovePng{id});
-    integration::ImportedAppearance empty(removed.configuration.imports,server.OwnedSnapshot().catalogue);
+        "A failed save consumes no revision and the retry succeeds");
+    auto removed=Import(store,RemovePng{id});
+    integration::ImportedAppearance empty(removed.configuration.imports,store.Committed().catalogue);
     cfg.imports=removed.configuration.imports;
     auto restored=host::MakeAppearance(cfg,&empty);
     std::vector<std::uint32_t> authored;
@@ -317,68 +246,37 @@ void StorageFailureAndShadow(std::filesystem::path const& root) {
     Check(restored.chart && restored.chart->semanticId=="messages" &&
         restored.chart->argbCells==authored,
         "Removing an imported authored shadow restores exact immutable authored chart");
-    auto held=server.OwnedSnapshot().catalogue;
-    auto memory=Edit(server,removed,AddPng{"large-local",png.native()});
+    auto held=store.Committed().catalogue;
+    auto memory=Import(store,AddPng{"large-local",png.native()});
     Check(memory.status==Status::saved && held->Charts().empty() && held->RevisionHighWater()==2,
         "Published immutable catalogue remains valid when later mutation replaces the owned snapshot");
-    server.Stop();
 }
 void OrdinaryEditsChainAfterImport(std::filesystem::path const& root,bool reset) {
     auto directory=root/(reset?L"imports-reset-chain":L"imports-design-chain");
     std::filesystem::create_directories(directory);
     auto png=directory/L"chain.png"; Png(png);
-    auto suffix=(reset?L"imports-reset-chain-":L"imports-design-chain-")+std::to_wstring(GetCurrentProcessId());
-    ConfigurationServer server({directory,suffix,Self()}); server.Start();
-    auto added=Edit(server,Observe(server),AddPng{"chain",png.native()});
-    auto selected=Edit(server,added,SelectPng{added.configuration.imports.charts[0].id});
-    Check(selected.status==Status::saved && selected.configuration.imports.high_water==1,
-        "Own-chain fixture starts with a durably selected imported chart and nonzero high-water");
-    std::mutex gateMutex; std::condition_variable gateWake;
-    bool entered=false,released=false;
-    struct Release {
-        std::mutex& mutex; std::condition_variable& wake; bool& released;
-        ~Release() {std::lock_guard lock(mutex); released=true; wake.notify_all();}
-    } release{gateMutex,gateWake,released};
-    Observations observed; std::atomic<unsigned> writes{};
-    settings::SessionTransport transport;
-    transport.exchange=[&](Message const& request,HANDLE cancel) {
-        auto result=Exchange(server.Endpoint(),Self(),request,cancel);
-        if ((request.operation==Operation::mutate || request.operation==Operation::reset) && ++writes==1) {
-            std::unique_lock lock(gateMutex); entered=true; gateWake.notify_all();
-            if (!gateWake.wait_for(lock,std::chrono::seconds(15),[&] {return released;}))
-                throw std::runtime_error("Own import predecessor gate timed out");
-        }
-        return result;
-    };
-    transport.start_host=[] {return false;};
-    settings::Session session({true,directory,suffix},[&](auto state) {observed.Add(std::move(state));},transport);
-    auto displayed=observed.Wait([](auto const& s) {return s.connected && s.configuration_authoritative && !s.pending;});
-    auto next=reset?Configuration{}:displayed.configuration;
-    next.design_selection=reset?DesignSelection::plain:DesignSelection::by_app;
-    next.design_id.clear();
-    auto first=reset?session.Reset(displayed):session.Change(displayed,next);
-    Check(first!=0,"Native Session queues reset/design operation after imported selection");
-    {
-        std::unique_lock lock(gateMutex);
-        Check(gateWake.wait_for(lock,std::chrono::seconds(15),[&] {return entered;}),
-            "Real IPC predecessor durably commits before its acknowledgement reaches native Session");
+    ConfigurationStore store(directory);
+    auto added=Import(store,AddPng{"chain",png.native()});
+    auto selected=Import(store,SelectPng{added.configuration.imports.charts[0].id});
+    Check(selected.status==Status::saved && selected.configuration.imports.high_water==1,"An imported chart is selected");
+    settings::Session session(store);
+    if (reset) session.Submit(ResetEdit{});
+    else {
+        auto design=session.Controls(); design.design_selection=DesignSelection::by_app; design.design_id.clear();
+        session.Change(design); session.Flush();
     }
-    next.border_width_dip=27.f;
-    auto last=session.Change(displayed,next);
-    Check(last>first,"Width edit queues against the same displayed snapshot while own acknowledgement is withheld");
-    {std::lock_guard lock(gateMutex); released=true; gateWake.notify_all();}
-    auto settled=observed.Wait([&](auto const& s) {return !s.pending && s.settled_edit_generation>=last;});
-    Check(settled.status==Status::saved && settled.configuration.revision==selected.configuration.revision+2 &&
-        settled.configuration.border_width_dip==27.f && settled.configuration.imports.selected_id.empty() &&
-        settled.configuration.imports.high_water==1 && writes==2,
-        reset?"Reset preserves imported high-water and chains queued width through exact own acknowledgement":
-            "Design change clears selected PNG and chains queued width through exact own acknowledgement");
-    Check(Storage(directory).Load().configuration==settled.configuration &&
-        (reset?settled.configuration.imports.charts.empty():settled.configuration.imports.charts.size()==1),
-        "Both ordinary own-chain operations persist exact final imports and appearance");
-    session.Stop(); server.Stop();
+    auto wider=session.Controls(); wider.border_width_dip=27.f;
+    session.Change(wider); Settle(session);
+    const auto settled=session.Committed();
+    Check(settled.revision==selected.configuration.revision+2 && settled.border_width_dip==27.f &&
+        settled.imports.selected_id.empty() && settled.imports.high_water==1 &&
+        settled.design_selection==(reset?Configuration{}.design_selection:DesignSelection::by_app) &&
+        (reset?settled.imports.charts.empty():settled.imports.charts.size()==1),
+        reset?"Width changed right after a reset is saved on top of the reset":
+            "Width changed right after a design switch is saved and the switch clears the selected PNG");
+    Check(Storage(directory).Load().configuration==settled,"The final state is on disk");
 }
-void AboveWireLimit(std::filesystem::path const& root) {
+void AboveRecordLimit(std::filesystem::path const& root) {
     auto directory=root/L"imports-large"; std::filesystem::create_directories(directory);
     auto png=directory/L"large.png"; Png(png,0xff918273u);
     auto bytes=Bytes(png);
@@ -395,20 +293,19 @@ void AboveWireLimit(std::filesystem::path const& root) {
     for (unsigned i=0;i<4;++i) chunk[chunk.size()-4+i]=static_cast<char>((crc>>(8*(3-i)))&255);
     bytes.insert(bytes.end()-12,chunk.begin(),chunk.end());
     { std::ofstream out(png,std::ios::binary); out.write(bytes.data(),static_cast<std::streamsize>(bytes.size())); }
-    ConfigurationServer server({directory,L"imports-large-"+std::to_wstring(GetCurrentProcessId()),Self()}); server.Start();
-    auto saved=Edit(server,Observe(server),AddPng{"large-local",png.native()});
+    ConfigurationStore store(directory);
+    auto saved=Import(store,AddPng{"large-local",png.native()});
     Check(saved.status==Status::saved && Bytes(Storage(directory).File()).size()>maximum_payload_bytes &&
-        Encode(saved).size()<1024,"Validated PNG above 1 MiB is durably owned without increasing 1 MiB IPC frame bound");
+        EncodeRecord(saved.configuration).size()<2048,"A PNG above 1 MiB is saved outside the bounded record");
     auto loaded=Storage(directory).Load();
     Check(loaded.state==StorageState::ready && loaded.catalogue->Charts()[0].Data().EncodedPng().size()==bytes.size(),
-        "Bounded full disk envelope restores encoded blob above IPC limit");
-    server.Stop();
+        "The file restores a PNG larger than the record limit");
 }
 }
 int RunImportsTests(std::filesystem::path const& root) {
     auto apartment=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
     struct Apartment { HRESULT result; ~Apartment() {if (SUCCEEDED(result)) CoUninitialize();} } cleanup{apartment};
-    Check(SUCCEEDED(apartment),"Imports E2E COM apartment");
-    checks=0; Persistence(root); LegacyStartupSchema(root,4); LegacyStartupSchema(root,5); SessionCases(root); StorageFailureAndShadow(root); AboveWireLimit(root);
+    Check(SUCCEEDED(apartment),"Imports COM apartment");
+    checks=0; Persistence(root); LegacyStartupSchema(root,4); LegacyStartupSchema(root,5); SessionCases(root); StorageFailureAndShadow(root); AboveRecordLimit(root);
     OrdinaryEditsChainAfterImport(root,false); OrdinaryEditsChainAfterImport(root,true); return checks;
 }

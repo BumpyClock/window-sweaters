@@ -31,10 +31,10 @@ try {
 } finally { $archive.Dispose() }
 $outputs = @{}
 foreach ($file in $BuildReceipt.Outputs) { $outputs[$file.Path] = $file.SHA256 }
-$required = @('WindowSweaters.Host.exe', 'WindowSweaters.Settings.exe', 'resources.pri')
+$required = @('WindowSweaters.exe', 'resources.pri')
 $inputs = @($ValidationReport.ApplicationInputSHA256.PSObject.Properties | ForEach-Object { $_.Name })
 if ($inputs.Count -ne $required.Count -or @($inputs | Where-Object { $_ -notin $required }).Count) {
-    throw "Package validation report must record exactly the original Host, Settings and PRI input hashes; received: $($inputs -join ', ')."
+    throw "Package validation report must record exactly the original application and PRI input hashes; received: $($inputs -join ', ')."
 }
 foreach ($path in $required) {
     $inputHash = $ValidationReport.ApplicationInputSHA256.PSObject.Properties[$path].Value

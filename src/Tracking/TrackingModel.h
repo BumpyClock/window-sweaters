@@ -73,7 +73,6 @@ struct Policy {
     std::optional<WindowIdentity> fixtureIdentity;
     std::uint32_t hostPid{};
     std::vector<std::uint32_t> excludedPids;
-    std::vector<std::wstring> excludedClasses;
     std::size_t maxTargets{512};
     Milliseconds resizeQuietPeriod{250};
     std::vector<WindowSelection> selectedTargets;

@@ -36,7 +36,7 @@ function Write-InventoryArchive([string]$Path, [object[]]$Files) {
 function New-Validation([object]$Receipt, [string]$Source) {
     $inputs = [ordered]@{}
     foreach ($file in $Receipt.Outputs) {
-        if ($file.Path -in @('WindowSweaters.Host.exe', 'WindowSweaters.Settings.exe', 'resources.pri')) {
+        if ($file.Path -in @('WindowSweaters.exe', 'resources.pri')) {
             $inputs[$file.Path] = $file.SHA256
         }
     }
@@ -46,7 +46,7 @@ function New-Validation([object]$Receipt, [string]$Source) {
         SourceFiles = @(Copy-Record $Receipt.SourceFiles); NativeInputFiles = @(Copy-Record $Receipt.Outputs)
         ApplicationInputSHA256 = ($inputs | ConvertTo-Json | ConvertFrom-Json)
         SourceArchive = [IO.Path]::GetFileName($Source); SourceSHA256 = (Get-FileHash -LiteralPath $Source).Hash
-        Binaries = @([pscustomobject]@{ Path = 'WindowSweaters.Host.exe'; SHA256 = ('F' * 64) })
+        Binaries = @([pscustomobject]@{ Path = 'WindowSweaters.exe'; SHA256 = ('F' * 64) })
         Package = 'fixture.msix'; SHA256 = ('0' * 64)
         Identity = 'fixture'; Publisher = 'CN=fixture'; PublisherDisplayName = 'fixture'; Version = '0.1.0.0'
         Signed = $false; NoGitSourceRoundtripVerified = $true; SettingsThemeResourcesVerified = $true
@@ -54,7 +54,7 @@ function New-Validation([object]$Receipt, [string]$Source) {
 }
 try {
     $sampleSource = @([pscustomobject][ordered]@{ Path = 'src/provenance-fixture.cpp'; SHA256 = ('A' * 64) })
-    $sampleInputs = @('WindowSweaters.Host.exe', 'WindowSweaters.Settings.exe', 'resources.pri', 'runtime.dll') |
+    $sampleInputs = @('WindowSweaters.exe', 'resources.pri', 'runtime.dll') |
         ForEach-Object { [pscustomobject][ordered]@{ Path = $_; SHA256 = ('B' * 64) } }
     $source = Join-Path $work 'metadata-only-source.zip'
     Write-InventoryArchive $source $sampleSource
@@ -67,7 +67,7 @@ try {
         & (Join-Path $PSScriptRoot 'Test-PackageBuildBinding.ps1') -ValidationReport $validation -BuildReceipt $receipt -SourceArchive $source
         [Array]::Reverse($validation.NativeInputFiles)
         & (Join-Path $PSScriptRoot 'Test-PackageBuildBinding.ps1') -ValidationReport $validation -BuildReceipt $receipt -SourceArchive $source
-        if ($validation.Binaries[0].SHA256 -eq $validation.ApplicationInputSHA256.'WindowSweaters.Host.exe') {
+        if ($validation.Binaries[0].SHA256 -eq $validation.ApplicationInputSHA256.'WindowSweaters.exe') {
             throw 'Test must distinguish staged CodeView-normalized bytes from original native input.'
         }
         $newReceipt = Copy-Record $receipt
@@ -77,7 +77,7 @@ try {
         $newReceipt.Outputs[0].SHA256 = 'C' * 64
         Assert-Rejected { & (Join-Path $PSScriptRoot 'Test-PackageBuildBinding.ps1') -ValidationReport $validation -BuildReceipt $newReceipt -SourceArchive $source } 'Package original native input differs*'
         $newReceipt = Copy-Record $receipt
-        $newReceipt.Outputs[3].SHA256 = 'C' * 64
+        $newReceipt.Outputs[2].SHA256 = 'C' * 64
         Assert-Rejected { & (Join-Path $PSScriptRoot 'Test-PackageBuildBinding.ps1') -ValidationReport $validation -BuildReceipt $newReceipt -SourceArchive $source } 'Package original native input inventory differs*'
     }
     $native = Join-Path $nativeRoot 'x64\Release'
@@ -85,7 +85,7 @@ try {
     [void][IO.Directory]::CreateDirectory($native)
     [void][IO.Directory]::CreateDirectory($artifacts)
     $outputs = @()
-    foreach ($name in @('WindowSweaters.Host.exe', 'WindowSweaters.Settings.exe', 'resources.pri')) {
+    foreach ($name in @('WindowSweaters.exe', 'resources.pri')) {
         $path = Join-Path $native $name
         [IO.File]::WriteAllText($path, "original native input fixture: $name")
         $outputs += [pscustomobject][ordered]@{ Path = $name; SHA256 = (Get-FileHash -LiteralPath $path).Hash }
@@ -111,8 +111,8 @@ try {
     $validation.SHA256 = (Get-FileHash -LiteralPath $package).Hash
     $validationPath = Join-Path $artifacts 'validation-report.json'
     $validation | ConvertTo-Json -Depth 7 | Set-Content -LiteralPath $validationPath -Encoding UTF8
-    [IO.File]::WriteAllText((Join-Path $native 'WindowSweaters.Host.exe'), 'new build of the same package version')
-    $receipt.Outputs[0].SHA256 = (Get-FileHash -LiteralPath (Join-Path $native 'WindowSweaters.Host.exe')).Hash
+    [IO.File]::WriteAllText((Join-Path $native 'WindowSweaters.exe'), 'new build of the same package version')
+    $receipt.Outputs[0].SHA256 = (Get-FileHash -LiteralPath (Join-Path $native 'WindowSweaters.exe')).Hash
     $receipt | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $receiptPath -Encoding UTF8
     $oldPackageHash = (Get-FileHash -LiteralPath $package).Hash
     $oldSourceHash = (Get-FileHash -LiteralPath $source).Hash

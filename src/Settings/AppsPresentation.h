@@ -12,9 +12,6 @@ namespace window_sweaters::settings {
 inline bool ApplicationPresentationReady(bool loaded,bool hasRoot,double width,double height) noexcept {
     return loaded && hasRoot && width>0 && height>0;
 }
-inline void RetainApplicationPublication(std::optional<AppsConnectionState>& pending,AppsConnectionState const& state) {
-    if (!pending || state.connection.publication_sequence>pending->connection.publication_sequence) pending=state;
-}
 enum class AppItemChange { remove, insert, move };
 enum class AppFocusControl { toggle, remove_choice, defaults };
 inline AppFocusControl FocusAfterApplicationUpdate(AppFocusControl focused,bool ownerPresent,bool choiceVisible) noexcept {
@@ -36,8 +33,8 @@ inline ChartActionState ChartActions(bool editable,bool chosen_known,bool chosen
 }
 inline std::string ChartToHighlight(ChartMutation kind,std::string const& added_name,std::string const& replaced_id,
     std::span<contracts::ChartMetadata const> before,std::span<contracts::ChartMetadata const> after,
-    bool user_chose_since_queued,bool saved) {
-    if (!saved || user_chose_since_queued) return {};
+    bool user_chose_since_queued) {
+    if (user_chose_since_queued) return {};
     if (kind==ChartMutation::replace)
         return std::ranges::any_of(after,[&](auto const& chart) { return chart.id==replaced_id; })?replaced_id:std::string{};
     if (kind!=ChartMutation::add) return {};

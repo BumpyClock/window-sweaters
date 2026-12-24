@@ -23,9 +23,8 @@ alive until `Stop()` returns.
    and `WindowSweaters Fixture` title, rather than resealing whatever now owns
    the numeric HWND.
 2. `TrackingMode::Production` discovers eligible existing and future app windows.
-   Pass additional known host or helper classes in `excludedClasses`. The
-   tracker always excludes its own process. Do not use unrestricted production
-   mode as the implementation of `--test-mode`.
+   The tracker always excludes its own process. Do not use unrestricted
+   production mode as the implementation of `--test-mode`.
 3. Call `bool Start(ActionBatch& initialActions)` after creating the receiver.
    Check the result. Apply the initial batch synchronously on that UI thread.
 4. Forward messages to

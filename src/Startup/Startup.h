@@ -66,14 +66,12 @@ namespace window_sweaters::startup
             Command command, Callback completion) = 0;
     };
 
-    enum class Consumer { HostReadOnly, SettingsUserActions };
     enum class UserIntent { None, SettingsGesture };
     enum class SubmissionStatus
     {
         Accepted,
         Busy,
         CompletionPending,
-        ReadOnly,
         ExplicitIntentRequired,
         Stopped,
         GenerationExhausted
@@ -101,9 +99,8 @@ namespace window_sweaters::startup
     class Controller final
     {
     public:
-        explicit Controller(Consumer consumer,
-            DesiredPreference savedDesired = DesiredPreference::Off);
-        explicit Controller(std::shared_ptr<Backend> backend, Consumer consumer,
+        explicit Controller(DesiredPreference savedDesired = DesiredPreference::Off);
+        explicit Controller(std::shared_ptr<Backend> backend,
             DesiredPreference savedDesired = DesiredPreference::Off);
         ~Controller();
         Controller(Controller const&) = delete;
@@ -124,6 +121,5 @@ namespace window_sweaters::startup
         [[nodiscard]] Submission Submit(Command command);
         std::shared_ptr<Shared> shared_;
         std::shared_ptr<Backend> backend_;
-        Consumer consumer_;
     };
 }

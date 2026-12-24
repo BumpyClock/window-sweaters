@@ -149,45 +149,5 @@ inline bool Imports(Reader& r, ImportPreferences& p) {
     if (!p.selected_id.empty() && !ids.contains(p.selected_id)) return false;
     return true;
 }
-inline void ImportEdit(Writer& w, ImportMutation const& edit) {
-    w.Number(edit.index());
-    std::visit([&](auto const& e) {
-        using T=std::decay_t<decltype(e)>;
-        if constexpr (std::is_same_v<T,SetRulesText>) Utf8(w,e.document,imports::maximum_rules_bytes);
-        else if constexpr (std::is_same_v<T,ReadRulesFile>) w.Text(e.path,32760);
-        else if constexpr (std::is_same_v<T,AddPng>) { Utf8(w,e.name,63); w.Text(e.path,32760); }
-        else if constexpr (std::is_same_v<T,ReplacePng>) {
-            Utf8(w,e.id,80); w.Text(e.path,32760); w.Number(e.name.has_value());
-            if (e.name) Utf8(w,*e.name,63);
-        } else if constexpr (std::is_same_v<T,SetAppColor>) {
-            w.Identity(e.application); w.Number(e.argb); w.Number(e.chart_id.has_value());
-            if (e.chart_id) Utf8(w,*e.chart_id,80);
-        } else Utf8(w,e.id,80);
-    },edit);
-}
-inline bool ImportEdit(Reader& r, ImportMutation& edit) {
-    std::uint64_t kind{},present{},argb{}; std::string text; std::wstring path;
-    if (!r.Number(kind) || kind>6) return false;
-    if (kind==0) { if (!Utf8(r,text,imports::maximum_rules_bytes)) return false; edit=SetRulesText{std::move(text)}; }
-    else if (kind==1) { if (!r.Text(path,32760)) return false; edit=ReadRulesFile{std::move(path)}; }
-    else if (kind==2) {
-        if (!Utf8(r,text,63) || !r.Text(path,32760)) return false; edit=AddPng{std::move(text),std::move(path)};
-    } else if (kind==3) {
-        if (!Utf8(r,text,80) || !r.Text(path,32760) || !r.Number(present) || present>1) return false;
-        std::optional<std::string> name;
-        if (present) { std::string n; if (!Utf8(r,n,63)) return false; name=std::move(n); }
-        edit=ReplacePng{std::move(text),std::move(path),std::move(name)};
-    } else if (kind==4 || kind==5) {
-        if (!Utf8(r,text,80)) return false;
-        if (kind==4) edit=RemovePng{std::move(text)}; else edit=SelectPng{std::move(text)};
-    } else {
-        auto identity=r.Identity();
-        if (!identity || !r.Number(argb) || (argb>>24)!=255 || !r.Number(present) || present>1) return false;
-        std::optional<std::string> chart;
-        if (present) { if (!Utf8(r,text,80)) return false; chart=std::move(text); }
-        edit=SetAppColor{*identity,static_cast<std::uint32_t>(argb),std::move(chart)};
-    }
-    return true;
-}
 }
 }

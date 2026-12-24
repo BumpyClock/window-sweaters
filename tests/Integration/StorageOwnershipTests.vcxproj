@@ -17,9 +17,9 @@
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props"/>
   <PropertyGroup>
-    <TargetName>WindowSweaters.ConfigurationHost.Tests</TargetName>
+    <TargetName>WindowSweaters.StorageOwnership.Tests</TargetName>
     <OutDir Condition="'$(NativeOutputRoot)'==''">$(MSBuildThisFileDirectory)..\..\out\$(Platform)\$(Configuration)\</OutDir>
-    <IntDir Condition="'$(NativeIntermediateRoot)'==''">$(MSBuildThisFileDirectory)..\..\out\obj\ConfigurationHostTests\$(Platform)\$(Configuration)\</IntDir>
+    <IntDir Condition="'$(NativeIntermediateRoot)'==''">$(MSBuildThisFileDirectory)..\..\out\obj\StorageOwnershipTests\$(Platform)\$(Configuration)\</IntDir>
   </PropertyGroup>
   <ItemDefinitionGroup>
     <ClCompile>
@@ -30,9 +30,7 @@
     <Link><SubSystem>Console</SubSystem><AdditionalDependencies>advapi32.lib;shell32.lib;ole32.lib;propsys.lib;uuid.lib;%(AdditionalDependencies)</AdditionalDependencies></Link>
   </ItemDefinitionGroup>
   <ItemGroup>
-    <ClCompile Include="ConfigurationHostTests.cpp"/>
-    <ClCompile Include="..\..\src\Integration\ConfigurationHost.cpp"/>
-    <ClInclude Include="..\..\src\Integration\ConfigurationHost.h"/>
+    <ClCompile Include="StorageOwnershipTests.cpp"/>
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\Configuration\WindowSweaters.Configuration.vcxproj"><Project>{2D727CBB-89D4-47D2-A630-0212AF370E26}</Project></ProjectReference>

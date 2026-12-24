@@ -18,16 +18,16 @@
     <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.22000.0" MaxVersionTested="10.0.26100.0" />
   </Dependencies>
   <Applications>
-    <Application Id="Settings" Executable="WindowSweaters.Settings.exe" EntryPoint="Windows.FullTrustApplication"
+    <Application Id="Settings" Executable="WindowSweaters.exe" EntryPoint="Windows.FullTrustApplication"
                  uap10:RuntimeBehavior="packagedClassicApp" uap10:TrustLevel="mediumIL">
-      <uap:VisualElements DisplayName="Window Sweaters (Development)" Description="Configure knitted window borders."
+      <uap:VisualElements DisplayName="Window Sweaters (Development)" Description="Knitted borders for your windows."
                           BackgroundColor="#173638" Square150x150Logo="Assets\Square150x150Logo.png"
                           Square44x44Logo="Assets\Square44x44Logo.png" AppListEntry="default">
         <uap:DefaultTile Square71x71Logo="Assets\Square71x71Logo.png"
                          Wide310x150Logo="Assets\Wide310x150Logo.png" Square310x310Logo="Assets\Square310x310Logo.png" />
       </uap:VisualElements>
       <Extensions>
-        <desktop:Extension Category="windows.startupTask" Executable="WindowSweaters.Host.exe" EntryPoint="Windows.FullTrustApplication">
+        <desktop:Extension Category="windows.startupTask" Executable="WindowSweaters.exe" EntryPoint="Windows.FullTrustApplication">
           <desktop:StartupTask TaskId="WindowSweatersStartup" Enabled="false" DisplayName="Window Sweaters (Development)" />
         </desktop:Extension>
       </Extensions>

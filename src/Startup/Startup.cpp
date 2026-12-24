@@ -73,12 +73,11 @@ namespace window_sweaters::startup
         std::optional<Completion> mailbox;
     };
 
-    Controller::Controller(Consumer consumer, DesiredPreference savedDesired)
-        : Controller(detail::MakeNativeBackend(), consumer, savedDesired) {}
+    Controller::Controller(DesiredPreference savedDesired)
+        : Controller(detail::MakeNativeBackend(), savedDesired) {}
 
-    Controller::Controller(std::shared_ptr<Backend> backend, Consumer consumer,
-        DesiredPreference savedDesired)
-        : shared_(std::make_shared<Shared>()), backend_(std::move(backend)), consumer_(consumer)
+    Controller::Controller(std::shared_ptr<Backend> backend, DesiredPreference savedDesired)
+        : shared_(std::make_shared<Shared>()), backend_(std::move(backend))
     {
         if (!backend_)
             throw std::invalid_argument("Startup backend must not be null");
@@ -91,8 +90,6 @@ namespace window_sweaters::startup
 
     Submission Controller::RequestUserChange(DesiredPreference desired, UserIntent intent)
     {
-        if (consumer_ != Consumer::SettingsUserActions)
-            return {SubmissionStatus::ReadOnly};
         if (intent != UserIntent::SettingsGesture)
             return {SubmissionStatus::ExplicitIntentRequired};
         return Submit(desired == DesiredPreference::On ? Command::Enable : Command::Disable);

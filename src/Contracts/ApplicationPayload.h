@@ -12,14 +12,12 @@ namespace window_sweaters::contracts {
 inline constexpr std::size_t maximum_payload_bytes = 1024 * 1024;
 inline constexpr std::size_t maximum_preference_bytes = 256 * 1024;
 inline constexpr std::size_t maximum_running_metadata_bytes = 256 * 1024;
-inline constexpr std::size_t maximum_snapshot_rows = 8192;
 struct ApplicationRow {
     applications::AppIdentity identity;
     std::wstring display_name;
     applications::ApplicationPresence presence{};
     bool enabled{}, explicit_preference{};
     std::uint32_t window_count{}, process_count{};
-    std::optional<applications::MetadataProvenance> provenance;
     bool operator==(ApplicationRow const&) const = default;
 };
 struct UnavailableApplicationRow {
@@ -28,8 +26,6 @@ struct UnavailableApplicationRow {
     bool operator==(UnavailableApplicationRow const&) const = default;
 };
 struct ApplicationsSnapshot {
-    std::uint64_t observation_generation{};
-    std::uint64_t configuration_revision{};
     bool default_enabled=true;
     std::vector<ApplicationRow> applications;
     std::vector<UnavailableApplicationRow> unavailable;
@@ -128,87 +124,6 @@ inline bool Preferences(Reader& reader,applications::EligibilityPreferences& pre
     auto value=std::get_if<applications::EligibilityPreferences>(&next);
     if (!value || !BoundedPreferences(*value)) return false;
     preferences=std::move(*value); return true;
-}
-inline void Mutation(Writer& writer,applications::EligibilityMutation const& mutation) {
-    writer.Number(!mutation.defaultEnabled?0:*mutation.defaultEnabled?2:1);
-    writer.Number(mutation.clearExceptions); writer.Number(mutation.edits.size());
-    if (mutation.edits.size()>applications::EligibilityPreferences::MaximumExceptions)
-        throw std::length_error("Too many eligibility edits");
-    for (auto const& edit:mutation.edits) {
-        if (auto set=std::get_if<applications::SetApplicationPreference>(&edit)) {
-            writer.Number(set->enabled?2:1); writer.Identity(set->identity);
-        } else {
-            writer.Number(0); writer.Identity(std::get<applications::RemoveApplicationPreference>(edit).identity);
-        }
-    }
-}
-inline bool Mutation(Reader& reader,applications::EligibilityMutation& mutation) {
-    std::uint64_t mode{},clear{},count{};
-    if (!reader.Number(mode) || mode>2 || !reader.Number(clear) || clear>1 ||
-        !reader.Number(count) || count>applications::EligibilityPreferences::MaximumExceptions ||
-        count>(reader.bytes.size()-reader.offset)/14) return false;
-    mutation={}; if (mode) mutation.defaultEnabled=mode==2;
-    mutation.clearExceptions=clear==1;
-    for (std::size_t i=0;i<count;++i) {
-        if (!reader.Number(mode) || mode>2) return false;
-        auto identity=reader.Identity(); if (!identity) return false;
-        if (mode) mutation.edits.emplace_back(applications::SetApplicationPreference{*identity,mode==2});
-        else mutation.edits.emplace_back(applications::RemoveApplicationPreference{*identity});
-    }
-    return std::holds_alternative<applications::EligibilityPreferences>(
-        applications::EligibilityPreferences{}.Apply(mutation));
-}
-inline void Snapshot(Writer& writer,ApplicationsSnapshot const& snapshot) {
-    if (snapshot.applications.size()+snapshot.unavailable.size()>maximum_snapshot_rows)
-        throw std::length_error("Too many applications");
-    writer.Number(snapshot.observation_generation,8); writer.Number(snapshot.configuration_revision,8);
-    writer.Number(snapshot.default_enabled); writer.Number(snapshot.applications.size());
-    for (auto const& row:snapshot.applications) {
-        writer.Identity(row.identity); writer.Text(row.display_name,32767);
-        writer.Number(static_cast<unsigned>(row.presence)); writer.Number(row.enabled);
-        writer.Number(row.explicit_preference); writer.Number(row.window_count);
-        writer.Number(row.process_count); writer.Number(row.provenance?1+static_cast<unsigned>(*row.provenance):0);
-    }
-    writer.Number(snapshot.unavailable.size());
-    for (auto const& row:snapshot.unavailable) {
-        writer.Number(row.window_count); writer.Number(static_cast<unsigned>(row.unavailable.reason));
-        writer.Number(static_cast<unsigned>(row.unavailable.stage)); writer.Number(row.unavailable.nativeError);
-    }
-}
-inline bool Snapshot(Reader& reader,ApplicationsSnapshot& snapshot) {
-    std::uint64_t enabled{},count{},mode{},explicit_choice{},windows{},processes{},provenance{};
-    if (!reader.Number(snapshot.observation_generation,8) || !reader.Number(snapshot.configuration_revision,8) ||
-        !reader.Number(enabled) || enabled>1 || !reader.Number(count) || count>maximum_snapshot_rows ||
-        count>(reader.bytes.size()-reader.offset)/38) return false;
-    snapshot.default_enabled=enabled==1; snapshot.applications.clear(); snapshot.unavailable.clear();
-    std::set<applications::AppIdentity> identities;
-    std::uint64_t total_windows=0;
-    for (std::size_t i=0;i<count;++i) {
-        auto identity=reader.Identity(); std::wstring label;
-        if (!identity || !identities.insert(*identity).second || !reader.Text(label) ||
-            !reader.Number(mode) || mode>1 || !reader.Number(enabled) || enabled>1 ||
-            !reader.Number(explicit_choice) || explicit_choice>1 || !reader.Number(windows) || windows>4096 ||
-            !reader.Number(processes) || processes>windows || !reader.Number(provenance) || provenance>3 ||
-            (mode==0 && (!windows || !processes || label.empty() || !provenance)) ||
-            (mode==1 && (windows || processes || !explicit_choice || !label.empty() || provenance))) return false;
-        if (windows>4096-total_windows) return false;
-        total_windows+=windows;
-        snapshot.applications.push_back({*identity,std::move(label),static_cast<applications::ApplicationPresence>(mode),
-            enabled==1,explicit_choice==1,static_cast<std::uint32_t>(windows),static_cast<std::uint32_t>(processes),
-            provenance?std::optional{static_cast<applications::MetadataProvenance>(provenance-1)}:std::nullopt});
-    }
-    if (!reader.Number(count) || count>maximum_snapshot_rows-snapshot.applications.size() ||
-        count>(reader.bytes.size()-reader.offset)/16) return false;
-    for (std::size_t i=0;i<count;++i) {
-        if (!reader.Number(windows) || !windows || windows>4096 || !reader.Number(mode) || mode>8 ||
-            !reader.Number(provenance) || provenance>7 || !reader.Number(enabled)) return false;
-        if (windows>4096-total_windows) return false;
-        total_windows+=windows;
-        snapshot.unavailable.push_back({static_cast<std::uint32_t>(windows),
-            {static_cast<applications::UnavailableReason>(mode),static_cast<applications::QueryStage>(provenance),
-                static_cast<std::uint32_t>(enabled)}});
-    }
-    return true;
 }
 }
 }

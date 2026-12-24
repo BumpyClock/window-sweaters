@@ -1,123 +1,71 @@
 #pragma once
-#include "..\Configuration\ConfigurationServer.h"
-#include <functional>
+#include "..\Configuration\ConfigurationStore.h"
+#include <chrono>
+#include <array>
+#include <deque>
 #include <memory>
 #include <optional>
 
 namespace window_sweaters::settings {
-struct Options {
-    bool test_mode=false;
-    std::filesystem::path storage_directory;
-    std::wstring endpoint_suffix;
-    bool startup_probe=false;
-};
-struct ConnectionState {
-    bool connected=false;
-    bool pending=false;
-    contracts::Status status=contracts::Status::disconnected;
-    contracts::Configuration configuration{};
-    contracts::Identity server_instance{};
-    std::uint64_t client_lease=0;
-    std::uint32_t error=0;
-    std::uint64_t publication_sequence=0;
-    std::uint64_t settled_edit_generation=0;
-    bool configuration_authoritative=false;
+enum class EditKind { appearance, startup, applications, imports };
+struct EditOutcome {
+    configuration::Status status=configuration::Status::saved;
+    DWORD error=ERROR_SUCCESS;
     contracts::ImportFailure import_failure;
-    std::wstring detail=L"Connecting to the host…";
 };
-struct SessionTransport {
-    // cancel: manual-reset event signalled by Stop; implementations must abandon blocking waits promptly.
-    std::function<contracts::Message(contracts::Message const&,HANDLE cancel)> exchange;
-    std::function<bool()> start_host;
-};
-class DraftState {
-public:
-    struct Update { bool accepted=false; bool controls_changed=false; };
-    Update Apply(ConnectionState const& state);
-    void Begin(std::uint64_t edit_generation,contracts::Configuration const& appearance);
-    bool Pending() const noexcept { return edit_generation_>current_.settled_edit_generation; }
-    ConnectionState const& Current() const noexcept { return current_; }
-    ConnectionState const& Displayed() const noexcept { return displayed_; }
-    contracts::Configuration const& Controls() const noexcept { return controls_; }
-    std::optional<contracts::Configuration> const& LastConfirmed() const noexcept { return last_confirmed_; }
-private:
-    ConnectionState current_,displayed_;
-    contracts::Configuration controls_;
-    std::optional<contracts::Configuration> last_confirmed_;
-    std::uint64_t edit_generation_=0;
-};
+contracts::ApplicationsSnapshot DescribeApplications(applications::EligibilityPreferences const& eligibility,
+    std::vector<applications::RunningApplicationWindow> const& windows);
+// Owned and used by one thread, which calls Poll regularly.
 class Session {
 public:
-    Session(Options options,std::function<void(ConnectionState)> publish,SessionTransport transport={});
-    ~Session();
-    std::uint64_t Change(ConnectionState const& displayed,bool paused,float width);
-    std::uint64_t Change(ConnectionState const& displayed,contracts::Configuration const& appearance);
-    std::uint64_t Reset(ConnectionState const& displayed);
-    std::uint64_t Import(ConnectionState const& displayed,contracts::ImportMutation mutation);
-    std::uint64_t ChangeStartup(ConnectionState const& displayed,startup::DesiredPreference desired);
-    void RequestStop() noexcept;
-    void Stop() noexcept;
+    using Clock=std::chrono::steady_clock;
+    static constexpr std::chrono::milliseconds appearance_delay{150};
+    explicit Session(configuration::ConfigurationStore& store);
+    bool Poll(Clock::time_point now=Clock::now());
+    void Change(contracts::AppearanceSettings const& appearance,Clock::time_point now=Clock::now());
+    void Submit(contracts::ConfigurationEdit edit);
+    void Flush();
+    configuration::StorageHealth const& Health() const noexcept { return current_.health; }
+    contracts::Configuration const& Committed() const noexcept { return current_.committed.configuration; }
+    configuration::CatalogueSnapshot const& Catalogue() const noexcept { return current_.committed.catalogue; }
+    contracts::Configuration const& Controls() const noexcept { return controls_; }
+    contracts::ApplicationsSnapshot const& Applications() const noexcept { return applications_; }
+    bool Saving(EditKind kind) const noexcept;
+    bool Saving() const noexcept { return unsent_ || !sent_.empty(); }
+    EditOutcome const& Outcome(EditKind kind) const noexcept { return outcomes_[static_cast<std::size_t>(kind)]; }
 private:
-    struct Impl;
-    std::unique_ptr<Impl> impl_;
+    struct Sent {
+        EditKind kind;
+        contracts::ConfigurationEdit edit;
+        std::future<configuration::EditResult> result;
+    };
+    void ProjectControls();
+    void ProjectApplications();
+    configuration::ConfigurationStore& store_;
+    configuration::StoreSnapshot current_;
+    contracts::Configuration controls_;
+    contracts::ApplicationsSnapshot applications_;
+    std::deque<Sent> sent_;
+    std::optional<contracts::AppearanceEdit> unsent_;
+    Clock::time_point due_{};
+    std::array<EditOutcome,4> outcomes_{};
 };
 class StartupPreferences final {
 public:
-    struct Update {
-        startup::Completion completion;
-        std::uint64_t save_generation{};
-    };
     explicit StartupPreferences(Session& session,std::shared_ptr<startup::Backend> backend={});
-    startup::Submission Read();
-    startup::Submission Request(ConnectionState const& displayed,startup::DesiredPreference desired,
-        startup::UserIntent intent);
-    std::optional<Update> Poll();
-    void Observe(ConnectionState const& state) noexcept;
+    startup::Submission Read() { return controller_->ReadState(); }
+    startup::Submission Request(startup::DesiredPreference desired,startup::UserIntent intent);
+    std::optional<startup::Completion> Poll();
     startup::Snapshot Snapshot() const noexcept { return controller_->GetSnapshot(); }
-    void Stop() noexcept { controller_->Shutdown(); pending_.reset(); }
+    void Stop() noexcept { controller_->Shutdown(); }
 private:
     Session& session_;
     std::unique_ptr<startup::Controller> controller_;
-    std::optional<ConnectionState> pending_;
     startup::DesiredPreference desired_{startup::DesiredPreference::Off};
 };
-struct AppsConnectionState {
-    ConnectionState connection;
-    contracts::ApplicationsSnapshot snapshot;
-};
-class AppsDraftState {
-public:
-    bool Apply(AppsConnectionState const& state);
-    void Begin(std::uint64_t generation,applications::EligibilityMutation const& mutation);
-    bool Pending() const noexcept { return generation_>current_.connection.settled_edit_generation; }
-    bool CanEdit() const noexcept {
-        auto const& connection=current_.connection;
-        return connection.connected && connection.configuration_authoritative &&
-            connection.status!=contracts::Status::recovery_required && !connection.pending && !Pending();
-    }
-    bool CanInteract() const noexcept {
-        auto const& connection=current_.connection;
-        return connection.connected && connection.configuration_authoritative &&
-            connection.status!=contracts::Status::recovery_required;
-    }
-    AppsConnectionState const& Current() const noexcept { return current_; }
-    AppsConnectionState const& Displayed() const noexcept { return displayed_; }
-    contracts::ApplicationsSnapshot const& Controls() const noexcept { return controls_; }
-private:
-    AppsConnectionState current_,displayed_;
-    contracts::ApplicationsSnapshot controls_;
-    std::uint64_t generation_{};
-};
-class AppsSession {
-public:
-    AppsSession(Options options,std::function<void(AppsConnectionState)> publish,SessionTransport transport={});
-    ~AppsSession();
-    std::uint64_t Change(AppsConnectionState const& displayed,applications::EligibilityMutation mutation);
-    void RequestStop() noexcept;
-    void Stop() noexcept;
-private:
-    struct Impl;
-    std::unique_ptr<Impl> impl_;
-};
-Options ParseOptions();
+inline bool StartupApplied(startup::Completion const& completion) noexcept {
+    return completion.command!=startup::Command::Read &&
+        (completion.result.outcome==startup::Outcome::Applied ||
+            completion.result.outcome==startup::Outcome::AlreadyEffective);
+}
 }

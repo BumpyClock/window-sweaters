@@ -1,12 +1,10 @@
 # Window Sweaters MSIX packaging
 
 This Windows Application Packaging Project consumes
-`out\x64\Release\WindowSweaters.Host.exe` and
-`out\<Platform>\Release\WindowSweaters.Settings.exe`, where Platform is `x64`
-or `ARM64`.
+`out\<Platform>\Release\WindowSweaters.exe`, where Platform is `x64` or `ARM64`.
 
 Command-line MSBuild and `scripts\package.ps1` use those prebuilt Release
-artifacts. They do not rebuild, run, or install the apps. Build each native
+artifacts. They do not rebuild, run, or install the app. Build each native
 architecture with the repository script first.
 
 ```powershell
@@ -51,11 +49,7 @@ Studio, `PrepareWindowSweatersPayload` first runs
 `scripts\build.ps1 -Configuration Release` for the active platform to refresh
 the native build receipt, then stages the package. That script owns the native
 Release builds. Visual Studio does not set `DoNotLaunchApp`, so F5/Ctrl+F5
-start Settings (`EntryPointExe` is `WindowSweaters.Settings.exe`).
-
-Settings references `WindowSweaters.Startup.Settings.vcxproj`, a distinct
-project GUID that imports the shared startup sources with `/MD` and `/MDd`.
-Host retains `WindowSweaters.Startup.vcxproj` with `/MT` and `/MTd`.
+start the app (`EntryPointExe` is `WindowSweaters.exe`).
 
 F5/Ctrl+F5 deploy uses Windows Developer Mode and local package deployment.
 It does not sign, trust a certificate, change OS settings, or prove
@@ -134,26 +128,23 @@ Store certification or publication.
 
 ## Manifest and runtime contract
 
-Settings is the only Application and stays visible (`AppListEntry`
-default). The package does not declare a second Host Application. Store
-certification requires a HeadlessAppBypass waiver for
-`AppListEntry="none"`, which is why the previously uploaded x64 and ARM64
-MSIX packages were rejected. Do not restore a hidden Host Application, set
-`AppListEntry="none"` on any Application, or add Host as a second Start
-shortcut. `WindowSweaters.Host.exe` remains a sibling payload at package
-root so companion launch can use the known package folder. Settings is a classic packaged process with
+The package has one Application, visible in Start (`AppListEntry` default). Its
+`Id` stays `Settings` because Windows ties pinned shortcuts and the saved
+startup choice to it. Do not set `AppListEntry="none"` on any Application: Store
+certification then requires a HeadlessAppBypass waiver, which is why earlier x64
+and ARM64 packages were rejected. The app is a classic packaged process with
 `uap10:RuntimeBehavior="packagedClassicApp"` and
 `uap10:TrustLevel="mediumIL"`. The desktop `windows.startupTask`
-extension is nested under Settings, uses **TaskId** `WindowSweatersStartup`
-(not `Id`), `Executable="WindowSweaters.Host.exe"`, and starts with
+extension is nested under it, uses **TaskId** `WindowSweatersStartup`
+(not `Id`), `Executable="WindowSweaters.exe"`, and starts with
 `Enabled="false"`. Package generation writes the same display name on
-Settings and that startup task. Enabling/disabling startup is the app's
+the application and that startup task. Enabling/disabling startup is the app's
 separate consent flow; users can also disable it in Windows startup
 settings. Embedded PMv2/asInvoker manifests are verified.
-Only staged copies of the two unsigned application EXEs have their CodeView
-PDB paths reduced to basenames; original build outputs are not modified.
+Only the staged copy of the unsigned application EXE has its CodeView
+PDB path reduced to a basename; original build outputs are not modified.
 Other private paths cause a build failure rather than a code/literal rewrite.
-Native Release Settings must use `WINRT_NO_SOURCE_LOCATION` to prevent C++/WinRT
+The native Release app must use `WINRT_NO_SOURCE_LOCATION` to prevent C++/WinRT
 source-location diagnostics from embedding absolute generated-header paths.
 The packager checks for remaining private home paths and refuses signed input
 EXEs rather than invalidate a signature. Embedded manifests and code are retained.
@@ -164,8 +155,8 @@ need administrator rights, UIAccess, process injection, networking, services,
 drivers or a broad file-system capability. `runFullTrust` needs a justification
 and approval in Partner Center; this manifest does not imply approval.
 
-Host retains its native **static CRT**, without WinUI. Settings retains its
-existing dynamic CRT: the package includes the **app-local v145 redistributable**
+The app uses the dynamic CRT, and WinUI loads only when Settings opens. The
+package includes the **app-local v145 redistributable**
 instead of relying on a machine-installed Visual C++ redistributable. Its App SDK
 runtime files come only from the project's evaluated self-contained payload
 items, including PRI files, satellite resources and required WinUI assets.
@@ -211,9 +202,9 @@ Original neutral yarn artwork is generated from fixed vector geometry in
 those PNG bytes unchanged. Packaging consumes the checked-in assets without
 regenerating them; asset authoring must finish before native builds record
 their source hashes. No fonts, third-party marks, catalogue plates or AI
-promotional images are used. Rerun the generator to reproduce them. Both native
-executables embed that shared ICO as resource 101 via `src\AppIcon.rc`. Host
-tray loads the embedded small icon with `LR_SHARED` instead of `IDI_APPLICATION`.
+promotional images are used. Rerun the generator to reproduce them. The
+executable embeds that ICO as resource 101 via `src\AppIcon.rc`. The tray
+loads the embedded small icon with `LR_SHARED` instead of `IDI_APPLICATION`.
 
 The package includes `LICENSE`, `NOTICE.md` and `SOURCE.txt`. Its accompanying
 source ZIP snapshots the current repository source, including uncommitted

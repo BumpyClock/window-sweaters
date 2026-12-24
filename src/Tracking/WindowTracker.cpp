@@ -27,7 +27,6 @@ Policy MakePolicy(const TrackerConfig& config) {
     policy.fixtureTarget = reinterpret_cast<WindowHandle>(config.fixtureTarget);
     policy.fixtureIdentity = config.initialFixtureIdentity;
     policy.hostPid = GetCurrentProcessId();
-    policy.excludedClasses = config.excludedClasses;
     policy.maxTargets = std::min(config.maxTargets, TrackerTargetLimit);
     policy.selectedTargets = config.selectedTargets;
     return policy;

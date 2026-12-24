@@ -2,17 +2,16 @@
 
 The host compiles the issue #3 tracker directly, without Windows App SDK or a
 separate lifecycle framework. Its receiver owns the tracker, every overlay, and
-one shared Direct2D/DirectComposition device, and one render queue. The host also
-owns the configuration writer and authenticated Settings endpoint. It does not
-import Windows App SDK, WinUI, XAML, or the Settings runtime.
-The host and its configuration-library variant use the static CRT (`/MT`).
-Settings keeps its separate `/MD` configuration build. The two projects compile
-the same configuration sources into different object paths; they do not share
-CRT-owned C++ allocations across application boundaries.
+one shared Direct2D/DirectComposition device, and one render queue.
+
+`src/App/WindowSweaters.vcxproj` builds the host and Settings into one process,
+`WindowSweaters.exe`. The process owns the configuration directory and one
+`ConfigurationStore`. WinUI is not a link dependency: the Settings thread loads it
+when Settings first opens, so a sign-in start stays small.
 
 ## CLI and supported targets
 
-`WindowSweaters.Host.exe` without `--target` discovers supported ordinary,
+`WindowSweaters.exe` without `--target` discovers supported ordinary,
 captioned, unowned application windows. The tracker applies the same conservative
 eligibility policy during discovery, events, work validation, and reconciliation.
 Shell, popup, tool, child, host, fixture-helper and settings windows are excluded;
@@ -20,18 +19,17 @@ popup roots with a full resizable system frame count as ordinary (see `src/Track
 The tracker excludes the live host PID and known helper classes. Before allocating
 an overlay, an MTA metadata worker validates the full target/process birth and
 supported window-owner properties. Verified executable metadata classifies helper
-names, including settings launched later. This excludes every window
+names. This excludes every window
 in a helper process without permanently blacklisting an external PID that could
-be reused. The host does not load the settings runtime.
+be reused.
 
 `--target <decimal-or-0x-HWND>` is fixture-only, with or without `--test-mode`.
 It requires the exact foreign `WindowSweaters.TestFixture` class and
 `WindowSweaters Fixture` title. The tracker seals the target process/thread/class
-identity at startup. `--test-mode` requires `--target` and isolated storage and
-IPC. Supply both `--storage-dir <absolute-path>` and `--endpoint-suffix <safe-name>`,
-or supply `--probe-output` in an existing user-owned directory. The latter derives
-the `fixture-configuration` storage directory and a stable endpoint suffix from
-the probe parent. Test paths cannot overlap production storage; canonical directory
+identity at startup. `--test-mode` requires `--target` and isolated storage.
+Supply `--storage-dir <absolute-path>`, or supply `--probe-output` in an existing
+user-owned directory. The latter derives the `fixture-configuration` storage
+directory from the probe parent. Test paths cannot overlap production storage; canonical directory
 ownership and the exclusive writer lock are checked before loading configuration.
 Override switches are rejected outside test mode. The fixture's **Start test host**
 control remains compatible and cannot write the real user's configuration.
@@ -152,13 +150,12 @@ many-window physical-driver qualification remains separate.
 
 ## Tray and startup
 
-The host observes the saved start-at-sign-in preference and packaged Windows
-state without requesting startup mutations. Settings owns explicit StartupTask
-gestures. No registry Run fallback or automatic enable-on-reconnect is used.
+Settings owns the start-at-sign-in preference and its explicit StartupTask
+gestures. The host never reads or changes Windows startup. No registry Run fallback or automatic enable-on-reconnect is used.
 
 The TaskbarCreated notification recreates only this host's tray icon and version,
 with finite retries and explicit failure state. It does not restart the host or
-rebuild graphics. Shutdown cancels tray retries and startup observations before
+rebuild graphics. Shutdown cancels tray retries before
 releasing hooks, workers, overlays and device ownership.
 
 ## Application eligibility
@@ -206,29 +203,26 @@ check. Its token includes HWND, PID, process birth, and a native thread/class
 fingerprint. It does not launch, focus, move, or change the application.
 
 A preview launch accepts at most two `--preview-target <token>` selections and
-requires `--test-mode`, an explicit `--storage-dir`, `--endpoint-suffix`, and
-`--probe-output`. Native facts are revalidated at startup. The tracker applies
+requires `--test-mode`, an explicit `--storage-dir`, and `--probe-output`. Native facts are revalidated at startup. The tracker applies
 the bounded selection before enumeration, event queuing, and admission.
 Suppressed selected windows receive their original tracking generations before
 first rendering. Destruction or replacement permanently retires a selection;
 later HWND reuse cannot authorize a new window.
 
 Preview settings and exceptions stay in the supplied isolated directory. No
-unselected application enters its registry. Use the sibling Settings process
-with the same test directory and endpoint; its ordinary controls update the
-preview host. The probe's `targets` array records each admitted lifetime,
+unselected application enters its registry. A second launch with the same test
+arguments opens Settings in the preview process. The probe's `targets` array records each admitted lifetime,
 resolved chart/color, render epoch, metadata/error state, and overlay visibility.
 These diagnostics do not establish physical input, desktop-transition, or
 Store-installed qualification.
 
-The Host publishes accepted target-owner metadata to the configuration binding.
-The server derives current snapshots from committed preferences: disabled
+The Host publishes accepted target-owner metadata to the configuration store.
+The store derives current snapshots from committed preferences: disabled
 running apps, saved non-running exceptions and non-mutable unavailable owners
-remain distinguishable. Observation generation tracks metadata and window-count
-changes independently from persisted revision.
-`ConfigurationHost::Revision()` performs a scalar, allocation-free committed
+remain distinguishable.
+`ConfigurationStore::Revision()` performs a scalar, allocation-free committed
 revision check for final publication. Unchanged polling does not copy the
-variable-size preference map; full snapshots remain available to consumers.
+variable-size preference map.
 
 Native geometry supplies physical content dimensions, scale, rounded-corner
 policy, outer bounds, authoritative physical padding, monitor clip, and the
@@ -315,17 +309,24 @@ presentation, actual driver-reset recovery, or GPU power parity.
 
 ## Settings and lifetime
 
-The production host holds the exclusive canonical per-user configuration writer
-lock before loading settings or decorating. A second owner exits with code 4;
-invalid options exit with code 2. Settings remains a separate trusted sibling
-application. The tray offers **Settings**, **Pause** or **Resume**, and **Quit**.
-Settings launch uses the binding's exact sibling path and `CreateProcessW`, not a
-shell, PATH lookup, or an arbitrary foreground application. Test launch passes
-the host's isolated storage/endpoint binding.
+The process holds the exclusive per-user configuration lock before it loads settings
+or decorates. A second launch finds the running process through its hidden window,
+whose title is the storage directory, asks it to show Settings, and exits with code
+0. It exits with code 4 when it cannot ask, or when Windows started it at sign-in.
+Invalid options exit with code 2.
 
-Tray mutations are bounded asynchronous configuration submissions. Queued is not
-saved. The receiver timer drains local completion futures and polls the newest
-committed snapshot. Only saved revisions change active appearance: the host hides
+A normal launch opens Settings. A sign-in start and test mode do not. The tray
+offers **Settings**, **Pause** or **Resume**, and **Quit**.
+
+Settings runs on its own thread, which starts on the first open and stays until
+Quit. Each open creates a new window and each close destroys it. Settings errors
+stay on that thread and borders keep running. An error in an event handler leaves
+the window open but disabled, with the error on screen. Any other exception closes
+the window and the tray reports it. An access violation in WinUI still ends the whole process.
+
+Tray mutations are asynchronous configuration submissions. Queued is not
+saved. The receiver timer checks their futures and polls the newest committed
+configuration. Only saved revisions change active appearance: the host hides
 overlays, invalidates queued work, and asks the tracker for new appearance tokens.
 Pause keeps every overlay hidden; Resume prepares the current committed width.
 The tracker's stationary rebuilding `Move` action also prepares and publishes:
@@ -333,10 +334,10 @@ width changes and Resume do not depend on a later move, resize, or Show event.
 Pure-position `Move` actions continue to reuse the existing textures.
 The WinEvent callback does not poll settings or perform storage work.
 
-Closing Settings does not stop the host. Quit stops IPC, joins the render worker,
-removes hooks and exact overlay lifetimes, releases graphics, and destroys the
-receiver. Settings is not terminated and remains disconnected instead of restarting
-an already-connected host.
+Closing Settings does not stop the host. Quit closes Settings, saves accepted edits,
+joins the render worker, removes hooks and exact overlay lifetimes, releases graphics,
+and destroys the receiver. If the Settings thread does not stop within five seconds,
+the process terminates after that cleanup.
 
 ## Desktop, session and power gates
 
@@ -444,11 +445,8 @@ quota rejection and render errors. `color_rgb` identifies the base yarn, not a
 uniform pixel-test color: knitted pixels vary.
 Appearance fields, selected chart ID, and the By-app fallback flag are also
 reported, so a rendered design can be distinguished from an unconsumed UI setting.
-Settings diagnostics report launch-attempt count, API error, last successfully
-created child PID, whether it exited, and its exit code when exited. A successful
-CreateProcess call establishes process creation, not window readiness. The
-receiver polls the retained child nonblockingly and logs nonzero exits; it does
-not terminate Settings or restart it on failure.
+`settings_requests` counts requests to show Settings, and `settings_error` holds
+the last failure to open or run it. A request does not establish window readiness.
 Snapshots use atomic replacement and are sampled only while changed; shutdown
 writes a final stopped/empty snapshot. `draws` and `gpu_uploads` count successful
 four-piece publications, not tile generation or GPU memory. Pure movement must

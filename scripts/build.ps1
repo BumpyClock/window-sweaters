@@ -48,13 +48,12 @@ $receipt = Join-Path $output 'native-build-report.json'
 if (Test-Path -LiteralPath $receipt) { Remove-Item -LiteralPath $receipt }
 $target = if ($Rebuild) { 'Rebuild' } else { 'Build' }
 $projects = @(
-    @{ Path = 'src\Host\WindowSweaters.Host.vcxproj'; Failure = 'Host build failed' }
-    @{ Path = 'src\Settings\WindowSweaters.Settings.vcxproj'; Failure = 'Settings build failed' }
+    @{ Path = 'src\App\WindowSweaters.vcxproj'; Failure = 'App build failed' }
     if ($IncludeFixture) { @{ Path = 'tests\Fixture\Fixture.vcxproj'; Failure = 'Fixture build failed'; Missing = 'Fixture project not found' } }
     if ($IncludeContractTests) {
         @('tests\Configuration\WindowSweaters.Configuration.Tests.vcxproj',
             'tests\Applications\ApplicationsTests.vcxproj',
-            'tests\Integration\ConfigurationHostTests.vcxproj',
+            'tests\Integration\StorageOwnershipTests.vcxproj',
             'src\Host\HostAppearanceTests.vcxproj',
             'tests\IconYarn\IconYarnTests.vcxproj',
             'tests\Knitting\WindowSweaters.Knitting.Tests.vcxproj',
@@ -85,4 +84,4 @@ $files = @(Get-ChildItem -LiteralPath $output -Recurse -File |
     NativeOutputRoot = $outputRoot.Substring($root.Length + 1)
     SourceFiles = $after.Files; Outputs = $files
 } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $receipt -Encoding UTF8
-Write-Output (Join-Path $output 'WindowSweaters.Host.exe')
+Write-Output (Join-Path $output 'WindowSweaters.exe')

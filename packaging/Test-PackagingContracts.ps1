@@ -16,8 +16,8 @@ function Assert-Rejected([scriptblock]$Operation, [string]$Expected) {
 }
 try {
     $root = Split-Path $PSScriptRoot -Parent
-    foreach ($relative in @('LICENSE', 'NOTICE.md', 'WindowSweaters.sln', 'src\Host\WindowSweaters.Host.vcxproj',
-        'src\Settings\WindowSweaters.Settings.vcxproj', 'scripts\build.ps1', 'scripts\package.ps1',
+    foreach ($relative in @('LICENSE', 'NOTICE.md', 'WindowSweaters.sln', 'src\App\WindowSweaters.vcxproj',
+        'scripts\build.ps1', 'scripts\package.ps1',
         'packaging\Package.appxmanifest', 'packaging\WindowSweaters.Package.wapproj', 'packaging\Get-SourceInventory.ps1')) {
         $destination = Join-Path $sourceFixture $relative
         [void][IO.Directory]::CreateDirectory((Split-Path $destination -Parent))
@@ -50,15 +50,15 @@ try {
     $ns.AddNamespace('uap', 'http://schemas.microsoft.com/appx/manifest/uap/windows10')
     $ns.AddNamespace('desktop', 'http://schemas.microsoft.com/appx/manifest/desktop/windows10')
     $apps = @($manifest.SelectNodes('/f:Package/f:Applications/f:Application', $ns))
-    if ($apps.Count -ne 1 -or $apps[0].Id -ne 'Settings' -or $apps[0].Executable -ne 'WindowSweaters.Settings.exe' -or
+    if ($apps.Count -ne 1 -or $apps[0].Id -ne 'Settings' -or $apps[0].Executable -ne 'WindowSweaters.exe' -or
         $apps[0].SelectSingleNode('uap:VisualElements', $ns).AppListEntry -ne 'default') {
-        throw 'The manifest must expose only visible Settings, with no headless Host application.'
+        throw 'The manifest must expose exactly one visible application.'
     }
     $extensions = @($apps[0].SelectNodes('f:Extensions/desktop:Extension', $ns))
     if ($extensions.Count -ne 1 -or $extensions[0].Category -ne 'windows.startupTask' -or
-        $extensions[0].Executable -ne 'WindowSweaters.Host.exe' -or $extensions[0].EntryPoint -ne 'Windows.FullTrustApplication' -or
+        $extensions[0].Executable -ne 'WindowSweaters.exe' -or $extensions[0].EntryPoint -ne 'Windows.FullTrustApplication' -or
         $extensions[0].StartupTask.TaskId -ne 'WindowSweatersStartup' -or $extensions[0].StartupTask.Enabled -ne 'false') {
-        throw 'Settings must retain the disabled Host startup extension and stable TaskId.'
+        throw 'The application must retain its disabled startup extension and stable TaskId.'
     }
     foreach ($platform in @('x64', 'ARM64')) {
         $bytes = New-Object byte[] 256
@@ -88,7 +88,7 @@ try {
     [void][IO.Directory]::CreateDirectory($native)
     $inventory = & (Join-Path $PSScriptRoot 'Get-SourceInventory.ps1') -Root $root
     $outputs = @()
-    foreach ($name in @('WindowSweaters.Host.exe', 'WindowSweaters.Settings.exe', 'resources.pri')) {
+    foreach ($name in @('WindowSweaters.exe', 'resources.pri')) {
         $path = Join-Path $native $name
         [IO.File]::WriteAllText($path, 'isolated build-receipt contract fixture')
         $outputs += [ordered]@{ Path = $name; SHA256 = (Get-FileHash -LiteralPath $path).Hash }
@@ -117,7 +117,7 @@ try {
 } finally {
     if (Test-Path -LiteralPath $sourceFixture) { Remove-Item -LiteralPath $sourceFixture -Recurse -Force }
     if ($nativeRoot) {
-        foreach ($name in @('WindowSweaters.Host.exe', 'WindowSweaters.Settings.exe', 'resources.pri', 'native-build-report.json')) {
+        foreach ($name in @('WindowSweaters.exe', 'resources.pri', 'native-build-report.json')) {
             $path = Join-Path $native $name
             if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path }
         }
@@ -132,4 +132,4 @@ try {
 }
 & (Join-Path $PSScriptRoot 'Test-PackageBuildBinding.Tests.ps1')
 & (Join-Path $PSScriptRoot 'Test-FixtureConfigurations.ps1')
-Write-Host 'PASS: source inventory respects repository deletions, retains new source, and rejects missing required/inventoried files; visible Settings-only manifest and disabled Host startup; x64/ARM64 PE machine and PE32+ checks; malformed PE headers; native receipt source/output hashes and path fence; bundle uniqueness, missing architecture, version namespace and output path fences.'
+Write-Host 'PASS: source inventory respects repository deletions, retains new source, and rejects missing required/inventoried files; single visible application and disabled startup task; x64/ARM64 PE machine and PE32+ checks; malformed PE headers; native receipt source/output hashes and path fence; bundle uniqueness, missing architecture, version namespace and output path fences.'
