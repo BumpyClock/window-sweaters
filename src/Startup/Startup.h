@@ -66,13 +66,11 @@ namespace window_sweaters::startup
             Command command, Callback completion) = 0;
     };
 
-    enum class UserIntent { None, SettingsGesture };
     enum class SubmissionStatus
     {
         Accepted,
         Busy,
         CompletionPending,
-        ExplicitIntentRequired,
         Stopped,
         GenerationExhausted
     };
@@ -89,7 +87,6 @@ namespace window_sweaters::startup
     };
     struct Snapshot
     {
-        DesiredPreference savedDesired{DesiredPreference::Off};
         std::optional<Completion> lastObservation;
         std::optional<std::uint64_t> pendingGeneration;
         bool cancellationRequested{};
@@ -99,9 +96,8 @@ namespace window_sweaters::startup
     class Controller final
     {
     public:
-        explicit Controller(DesiredPreference savedDesired = DesiredPreference::Off);
-        explicit Controller(std::shared_ptr<Backend> backend,
-            DesiredPreference savedDesired = DesiredPreference::Off);
+        Controller();
+        explicit Controller(std::shared_ptr<Backend> backend);
         ~Controller();
         Controller(Controller const&) = delete;
         Controller& operator=(Controller const&) = delete;
@@ -109,8 +105,7 @@ namespace window_sweaters::startup
         Controller& operator=(Controller&&) = delete;
 
         [[nodiscard]] Submission ReadState();
-        [[nodiscard]] Submission RequestUserChange(DesiredPreference desired, UserIntent intent);
-        void SetSavedPreference(DesiredPreference committedPreference) noexcept;
+        [[nodiscard]] Submission RequestUserChange(DesiredPreference desired);
         [[nodiscard]] Snapshot GetSnapshot() const noexcept;
         [[nodiscard]] std::optional<Completion> TakeCompletion() noexcept;
         void CancelPending() noexcept;

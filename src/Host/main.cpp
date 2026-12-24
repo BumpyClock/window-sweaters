@@ -4292,13 +4292,6 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
             return 5;
         }
         if (options.inspectPreview) return InspectPreview(options.inspectPreview);
-        for (const auto& selected:options.preview) {
-            const auto current=ObservePreviewSelection(selected.hwnd);
-            if (!current || current->identity!=selected.identity) {
-                LogError(L"select exact captured preview window lifetime", E_INVALIDARG);
-                return 3;
-            }
-        }
         if (options.target) {
             FixtureSelectionDiagnostics diagnostic;
             options.fixtureIdentity = SelectFixture(options.target,&diagnostic);
@@ -4332,6 +4325,13 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         if (ownership.State() != OwnershipState::owned) {
             LogError(L"configuration ownership before decoration", HRESULT_FROM_WIN32(ownership.Error()));
             return ownership.State() == OwnershipState::invalid_directory ? 2 : 5;
+        }
+        for (const auto& selected:options.preview) {
+            const auto current=ObservePreviewSelection(selected.hwnd);
+            if (!current || current->identity!=selected.identity) {
+                LogError(L"select exact captured preview window lifetime", E_INVALIDARG);
+                return 3;
+            }
         }
         window_sweaters::configuration::ConfigurationStore store(ownership.Directory());
         window_sweaters::settings::SettingsThread settings(store, ownership.Directory());

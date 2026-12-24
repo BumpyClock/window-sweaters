@@ -12,20 +12,20 @@ The current package identity is required. An unpackaged process returns
 Include `Startup.h`; namespace: `window_sweaters::startup`.
 
 ```cpp
-Controller startup(committedStartupPreference);
+Controller startup;
 auto submission = startup.ReadState();
 // Later, on a normal message/timer tick, not a WinEvent callback:
 auto completion = startup.TakeCompletion();
 auto view = startup.GetSnapshot();
 ```
 
-`ReadState()` is asynchronous and observational. Construction, reads,
-`SetSavedPreference()`, launch, and reconnect never request enable/disable.
-Only an explicit user's toggle/button handler in Settings may call:
+`ReadState()` is asynchronous and observational. Construction and reads
+never request enable/disable. Only an explicit user's toggle/button handler in
+Settings may call:
 
 ```cpp
-startup.RequestUserChange(DesiredPreference::On, UserIntent::SettingsGesture);
-startup.RequestUserChange(DesiredPreference::Off, UserIntent::SettingsGesture);
+startup.RequestUserChange(DesiredPreference::On);
+startup.RequestUserChange(DesiredPreference::Off);
 ```
 
 These return `Submission`, not an OS success. Inspect `TakeCompletion()` for
@@ -38,15 +38,11 @@ module mutation, including disable requests. Windows owns those choices.
 If Windows changes ownership during an enable request, its returned state is
 reported, not replaced by the requested state.
 
-`GetSnapshot().savedDesired` represents the consumer's last **committed**
-preference. It is independent of OS effective state. The existing configuration
-owner must persist explicit desired choices through its normal mutation contract
-and call `SetSavedPreference(committedPreference)` after a successful commit.
-There is no preference file, second store, or disk I/O in this module. OS failure,
-OS user/policy blocks, cancellation, and observations do not rewrite that value.
-A saved On plus effective Disabled/DisabledByUser is legitimate; never reconcile
-that mismatch by auto-enabling. `settings::StartupPreferences` connects this module
-to the configuration store.
+The saved preference lives only in the configuration store and is independent of
+OS effective state. `settings::StartupPreferences` saves the choice after Windows
+applies it. OS failure, OS user/policy blocks, cancellation, and observations do
+not rewrite that value. A saved On plus effective Disabled/DisabledByUser is
+legitimate; never reconcile that mismatch by auto-enabling.
 
 ### Authorization and Windows semantics
 
@@ -57,13 +53,9 @@ while native OS calls and completions run away from the UI thread. The process
 must have package identity; lookup uses the manifest TaskId, never a hard-coded
 package family or another application's executable.
 
-`UserIntent` is an API usage gate, not user authentication or a security
-boundary. Trusted runtime code must only pass the gesture marker from an
-authorized user action. A supplied
-marker does not prove a real user click. The backend seam is for the module and
-isolated tests; production construction exposes no native mutation backend.
-No agent test clicks authorize
-real OS startup changes.
+The backend seam is for the module and isolated tests; production construction
+exposes no native mutation backend. No agent test clicks authorize real OS
+startup changes.
 
 References:
 
@@ -132,11 +124,11 @@ Native consumers link `WindowSweaters.Startup.lib`, `windowsapp.lib`, and
 It uses the dynamic CRT (`/MDd` for Debug, `/MD` for Release), like the app. The
 public header exposes no WinRT/WinUI types.
 
-Tests use an in-memory fake startup backend and isolated fake preference store
-for all mutations. The only native call under test is **unpackaged read**;
+Tests use an in-memory fake startup backend for all mutations. The only
+native call under test is **unpackaged read**;
 the executable refuses native qualification if package identity is present.
-They cover the full state/command matrix, desired/effective separation,
-allocation/OS failure, user/policy overrides, idempotent changes, cancellation,
+They cover the full state/command matrix, allocation/OS failure,
+user/policy overrides, idempotent changes, cancellation,
 shutdown, stale/duplicate callbacks, concurrent admission, and finite
 backpressure. No real StartupTask changes, registry edits, settings UI launch,
 package install, Store publication, or startup fallback is tested/performed.

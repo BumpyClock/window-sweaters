@@ -120,15 +120,15 @@ LoadedConfiguration LoadRecord(Storage const& storage, std::optional<ValidatedCh
                 }
                 Put(frame,4,record_version,2);
                 Put(frame,64,contracts::configuration_schema,4);
-                const auto append=[&](std::uint32_t tag,contracts::payload::Writer const& section) {
+                const auto append=[&](RecordSection tag,contracts::payload::Writer const& section) {
                     const auto offset=frame.size(); frame.resize(offset+8);
-                    Put(frame,offset,tag,4); Put(frame,offset+4,section.bytes.size(),4);
+                    Put(frame,offset,static_cast<std::uint32_t>(tag),4); Put(frame,offset+4,section.bytes.size(),4);
                     frame.insert(frame.end(),section.bytes.begin(),section.bytes.end());
                 };
-                if (schema<5) { contracts::payload::Writer empty; contracts::payload::Imports(empty,{}); append(6,empty); }
-                if (schema<6) { contracts::payload::Writer startup; startup.Number(0); append(8,startup); }
+                if (schema<5) { contracts::payload::Writer empty; contracts::payload::Imports(empty,{}); append(RecordSection::imports,empty); }
+                if (schema<6) { contracts::payload::Writer startup; startup.Number(0); append(RecordSection::startup,startup); }
                 contracts::payload::Writer base; base.Number(0); base.Number(contracts::default_base_override_argb);
-                append(9,base);
+                append(RecordSection::base_override,base);
                 Put(frame,8,frame.size(),4);
             } else if (Get(frame,64,4)!=schema) {
                 result.state=StorageState::corrupt; return result;

@@ -48,6 +48,7 @@ inline std::optional<Configuration> ConfigurationForCommit(Configuration const& 
             next.design_id.clear();
         }
     } else {
+        static_assert(std::variant_size_v<ConfigurationEdit> == 6);
         next = {};
         next.startup_desired = current.startup_desired;
         next.imports.high_water = current.imports.high_water;

@@ -54,14 +54,13 @@ class StartupPreferences final {
 public:
     explicit StartupPreferences(Session& session,std::shared_ptr<startup::Backend> backend={});
     startup::Submission Read() { return controller_->ReadState(); }
-    startup::Submission Request(startup::DesiredPreference desired,startup::UserIntent intent);
+    startup::Submission Request(startup::DesiredPreference desired) { return controller_->RequestUserChange(desired); }
     std::optional<startup::Completion> Poll();
     startup::Snapshot Snapshot() const noexcept { return controller_->GetSnapshot(); }
-    void Stop() noexcept { controller_->Shutdown(); }
+    void Stop();
 private:
     Session& session_;
     std::unique_ptr<startup::Controller> controller_;
-    startup::DesiredPreference desired_{startup::DesiredPreference::Off};
 };
 inline bool StartupApplied(startup::Completion const& completion) noexcept {
     return completion.command!=startup::Command::Read &&

@@ -64,16 +64,15 @@ struct UnavailableOwner {
     std::size_t windowCount;
 };
 struct ApplicationSnapshot {
-    std::uint64_t configurationRevision;
     std::vector<ApplicationSnapshotRow> applications;
     std::vector<UnavailableOwner> unavailableOwners;
 };
 enum class SnapshotError {
-    TooManyWindows, StaleRevision, ConflictingWindowLifetime, ConflictingMetadata, MissingMetadata
+    TooManyWindows, ConflictingWindowLifetime, ConflictingMetadata, MissingMetadata
 };
 using SnapshotResult = std::variant<ApplicationSnapshot, SnapshotError>;
 
 SnapshotResult BuildApplicationSnapshot(const EligibilityPreferences& preferences,
-    std::uint64_t configurationRevision, std::span<const RunningApplicationWindow> windows);
+    std::span<const RunningApplicationWindow> windows);
 
 }

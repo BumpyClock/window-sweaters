@@ -13,11 +13,7 @@ EditKind KindOf(ConfigurationEdit const& edit) noexcept {
 }
 ApplicationsSnapshot DescribeApplications(applications::EligibilityPreferences const& eligibility,
     std::vector<applications::RunningApplicationWindow> const& windows) {
-    std::vector<applications::RunningApplicationWindow> current;
-    current.reserve(windows.size());
-    for (auto const& window:windows)
-        current.push_back({applications::TargetToken::FromTarget(window.token.Target(),0).value(),window.metadata});
-    auto built=applications::BuildApplicationSnapshot(eligibility,0,current);
+    auto built=applications::BuildApplicationSnapshot(eligibility,windows);
     auto snapshot=std::get_if<applications::ApplicationSnapshot>(&built);
     if (!snapshot) throw std::runtime_error("Invalid application snapshot");
     ApplicationsSnapshot described;
@@ -39,8 +35,8 @@ bool Session::Saving(EditKind kind) const noexcept {
         std::ranges::any_of(sent_,[&](auto const& sent) { return sent.kind==kind; });
 }
 void Session::Change(AppearanceSettings const& appearance,Clock::time_point now) {
-    if (unsent_) unsent_->after=appearance;
-    else unsent_=AppearanceEdit{controls_,appearance};
+    unsent_.reset(); ProjectControls();
+    unsent_=AppearanceEdit{controls_,appearance};
     due_=now+appearance_delay;
     ProjectControls();
 }
@@ -95,15 +91,11 @@ StartupPreferences::StartupPreferences(Session& session,std::shared_ptr<startup:
     :session_(session),controller_(backend
         ? std::make_unique<startup::Controller>(std::move(backend))
         : std::make_unique<startup::Controller>()) {}
-startup::Submission StartupPreferences::Request(startup::DesiredPreference desired,startup::UserIntent intent) {
-    auto submission=controller_->RequestUserChange(desired,intent);
-    if (submission.status==startup::SubmissionStatus::Accepted) desired_=desired;
-    return submission;
-}
 std::optional<startup::Completion> StartupPreferences::Poll() {
-    controller_->SetSavedPreference(session_.Committed().startup_desired);
     auto completion=controller_->TakeCompletion();
-    if (completion && StartupApplied(*completion)) session_.Submit(StartupEdit{desired_});
+    if (completion && StartupApplied(*completion)) session_.Submit(StartupEdit{
+        completion->command==startup::Command::Enable?startup::DesiredPreference::On:startup::DesiredPreference::Off});
     return completion;
 }
+void StartupPreferences::Stop() { Poll(); controller_->Shutdown(); }
 }

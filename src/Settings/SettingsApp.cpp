@@ -100,8 +100,7 @@ struct SettingsWindow : implements<SettingsWindow,Windows::Foundation::IInspecta
         startup_toggle_.Toggled([weak](auto const&,auto const&) {
             if (auto app=weak.get(); app && !app->updating_startup_)
                 app->Dispatch(L"startup-user-gesture",[&] {
-                    app->startup_.Request(app->startup_toggle_.IsOn()?startup::DesiredPreference::On:startup::DesiredPreference::Off,
-                        startup::UserIntent::SettingsGesture);
+                    app->startup_.Request(app->startup_toggle_.IsOn()?startup::DesiredPreference::On:startup::DesiredPreference::Off);
                     app->RenderStartup();
                 });
         });
@@ -1042,6 +1041,8 @@ struct SettingsWindow : implements<SettingsWindow,Windows::Foundation::IInspecta
         reset_.Visibility(recovery?Visibility::Visible:Visibility::Collapsed);
         auto const& outcome=session_.Outcome(settings::EditKind::appearance);
         status_.Text(saving?hstring{L"Saving…"}:
+            recovery && outcome.status!=configuration::Status::saved?
+                L"Reset failed (Win32 error "+to_hstring(static_cast<std::uint32_t>(outcome.error))+L"). Your settings file has been left untouched.":
             recovery?hstring{L"Your settings file is damaged or from a newer version. It has been left untouched. Reset to start again with a copy kept."}:
             outcome.status!=configuration::Status::saved?FailureText(outcome):
             health.status!=configuration::Status::saved?
@@ -1089,7 +1090,7 @@ struct SettingsWindow : implements<SettingsWindow,Windows::Foundation::IInspecta
         default: text=snapshot.pendingGeneration?L"Checking Windows startup state…":L"Windows startup state is unavailable."; break;
         }
         if (snapshot.pendingGeneration) text+=L" Request pending.";
-        text+=snapshot.savedDesired==startup::DesiredPreference::On?L" Saved preference: on.":L" Saved preference: off.";
+        text+=session_.Committed().startup_desired==startup::DesiredPreference::On?L" Saved preference: on.":L" Saved preference: off.";
         if (!startup_notice_.empty()) text+=L" "+startup_notice_;
         if (snapshot.lastObservation && snapshot.lastObservation->result.error)
             text+=L" HRESULT "+std::to_wstring(snapshot.lastObservation->result.error)+L".";

@@ -77,6 +77,29 @@ void TrayPauseDuringDrag(std::filesystem::path const& directory) {
     Settle(session);
     Check(session.Committed().paused && session.Committed().border_width_dip==30 && session.Committed().revision==2,
         "Neither change undoes the other");
+    session.Submit(PauseEdit{false}); Settle(session);
+    next=session.Controls(); next.border_width_dip=31;
+    session.Change(next);
+    Check(Save(store,PauseEdit{true}).status==Status::saved,"The tray pauses during a drag");
+    session.Poll();
+    next=session.Controls(); next.border_width_dip=32;
+    session.Change(next);
+    Check(Save(store,PauseEdit{false}).status==Status::saved,"The tray resumes while the drag continues");
+    Settle(session);
+    Check(!session.Committed().paused && session.Committed().border_width_dip==32,"A later width change does not undo the tray's resume");
+}
+void ResumeInWindowAfterTrayPause(std::filesystem::path const& directory) {
+    ConfigurationStore store(directory/L"session-resume");
+    Session session(store);
+    auto next=session.Controls(); next.border_width_dip=30;
+    session.Change(next);
+    Check(Save(store,PauseEdit{true}).status==Status::saved,"The tray pauses during a drag");
+    session.Poll();
+    next=session.Controls(); next.paused=false;
+    session.Change(next);
+    Check(!session.Controls().paused,"The window shows the resume at once");
+    Settle(session);
+    Check(!session.Committed().paused && session.Committed().border_width_dip==30,"Resuming in the window overrides the tray's pause");
 }
 void DragBackToOriginal(std::filesystem::path const& directory) {
     ConfigurationStore store(directory/L"session-return");
@@ -170,41 +193,43 @@ void StartupPreferenceFollowsWindows(std::filesystem::path const& directory) {
     Check(!preferences.Poll() && !backend->submissions,"Opening Settings does not change Windows startup");
     preferences.Read(); backend->Complete({startup::Outcome::Observed,startup::OsState::Disabled});
     Check(preferences.Poll() && !session.Saving(),"Reading the Windows state saves nothing");
-    Check(preferences.Request(startup::DesiredPreference::On,startup::UserIntent::None).status==
-        startup::SubmissionStatus::ExplicitIntentRequired,"Enabling startup requires a user gesture");
-    preferences.Request(startup::DesiredPreference::On,startup::UserIntent::SettingsGesture);
+    preferences.Request(startup::DesiredPreference::On);
     Check(backend->command==startup::Command::Enable && !session.Saving(),"The preference is not saved before Windows applies it");
     backend->Complete({startup::Outcome::Applied,startup::OsState::Enabled});
     auto applied=preferences.Poll();
     Check(applied && StartupApplied(*applied) && session.Saving(EditKind::startup),"The preference is saved after Windows applies it");
-    Settle(session); preferences.Poll();
+    Settle(session);
     auto expected=initial; expected.revision=1; expected.startup_desired=startup::DesiredPreference::On;
-    Check(session.Committed()==expected && Storage(folder).Load().configuration==expected &&
-        preferences.Snapshot().savedDesired==startup::DesiredPreference::On,"Saving startup preserves every other preference");
+    Check(session.Committed()==expected && Storage(folder).Load().configuration==expected,"Saving startup preserves every other preference");
     for (auto result:{startup::Result{startup::Outcome::BlockedByUser,startup::OsState::DisabledByUser},
         startup::Result{startup::Outcome::BlockedByPolicy,startup::OsState::DisabledByPolicy},
         startup::Result{startup::Outcome::BlockedByPolicy,startup::OsState::EnabledByPolicy},
         startup::Result{startup::Outcome::UnavailableNoPackage,startup::OsState::UnavailableNoPackage}}) {
-        preferences.Request(startup::DesiredPreference::Off,startup::UserIntent::SettingsGesture);
+        preferences.Request(startup::DesiredPreference::Off);
         backend->Complete(result); auto blocked=preferences.Poll();
         Check(blocked && !StartupApplied(*blocked) && blocked->result.state==result.state && !session.Saving(),
             "A change that Windows blocked is never saved");
     }
     {
         auto held=DenyReplacement(Storage(folder).File());
-        preferences.Request(startup::DesiredPreference::Off,startup::UserIntent::SettingsGesture);
+        preferences.Request(startup::DesiredPreference::Off);
         backend->Complete({startup::Outcome::Applied,startup::OsState::Disabled});
-        preferences.Poll(); Settle(session); preferences.Poll();
+        preferences.Poll(); Settle(session);
         Check(session.Outcome(EditKind::startup).status==Status::storage_error && session.Committed()==expected &&
-            preferences.Snapshot().savedDesired==startup::DesiredPreference::On &&
             preferences.Snapshot().lastObservation->result.state==startup::OsState::Disabled,
             "A failed save leaves the saved preference and the Windows state reported separately");
     }
-    preferences.Request(startup::DesiredPreference::Off,startup::UserIntent::SettingsGesture);
+    preferences.Request(startup::DesiredPreference::Off);
     preferences.Stop();
     backend->Complete({startup::Outcome::Applied,startup::OsState::Disabled});
     Check(!preferences.Poll() && preferences.Snapshot().stopped && backend->operation->cancellations && !session.Saving(),
         "Closing Settings cancels the pending request and ignores its late result");
+    StartupPreferences closing(session,backend);
+    closing.Request(startup::DesiredPreference::Off);
+    backend->Complete({startup::Outcome::Applied,startup::OsState::Disabled});
+    closing.Stop(); Settle(session);
+    Check(session.Committed().startup_desired==startup::DesiredPreference::Off,
+        "Closing Settings saves a change that Windows already applied");
 }
 }
 int RunSessionTests(std::filesystem::path const& directory) {
@@ -212,6 +237,7 @@ int RunSessionTests(std::filesystem::path const& directory) {
     CommitRules();
     SliderDragSavesOnce(directory);
     TrayPauseDuringDrag(directory);
+    ResumeInWindowAfterTrayPause(directory);
     DragBackToOriginal(directory);
     FailedSaveRevertsControls(directory);
     ApplicationToggles(directory);
