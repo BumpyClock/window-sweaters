@@ -243,9 +243,10 @@ or mismatched platform. `-NativeOutputRoot` selects isolated outputs under
 repository `out`; pass the same root to both build and package commands.
 
 **Verified on ARM64 (2026-12-24):** upgrade of an unsigned development package registered from its
-unpacked folder, kept settings, launch from Start, and turning startup on and off in Settings.
+unpacked folder, kept settings, launch from Start, turning startup on and off in Settings, and launch
+at sign-in.
 
-**Not verified:** signed installation, launch at sign-in, an installed x64 package, a clean
+**Not verified:** signed installation, an installed x64 package, a clean
 Windows 11 22000 machine, WACK/Store certification or publication.
 
 ## Authoritative schema references
