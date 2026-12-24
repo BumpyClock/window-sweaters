@@ -3,6 +3,7 @@
 #include "..\..\src\Configuration\ConfigurationServer.h"
 #include "..\..\src\Configuration\Storage.h"
 #include "..\..\src\Configuration\Pipe.h"
+#include "TestSupport.h"
 #include <bit>
 #include <condition_variable>
 #include <fstream>
@@ -19,26 +20,9 @@ int checks=0;
 void Check(bool condition,char const* message) {
     ++checks; if (!condition) throw std::runtime_error(message);
 }
-std::filesystem::path Self() {
-    wchar_t path[32768]{}; GetModuleFileNameW(nullptr,path,32768); return path;
-}
-std::vector<char> Bytes(std::filesystem::path const& path) {
-    std::ifstream file(path,std::ios::binary); return {std::istreambuf_iterator<char>(file),{}};
-}
 void Write(std::filesystem::path const& path,std::vector<char> const& bytes) {
     std::ofstream file(path,std::ios::binary|std::ios::trunc);
     file.write(bytes.data(),static_cast<std::streamsize>(bytes.size()));
-}
-void Put(std::vector<char>& bytes,std::size_t offset,std::uint64_t value,std::size_t count) {
-    for (std::size_t i=0;i<count;++i) bytes[offset+i]=static_cast<char>((value>>(8*i))&255);
-}
-void Checksum(std::vector<char>& bytes) {
-    std::uint32_t crc=0xffffffff;
-    for (std::size_t i=0;i<bytes.size()-4;++i) {
-        crc^=static_cast<unsigned char>(bytes[i]);
-        for (unsigned bit=0;bit<8;++bit) crc=(crc>>1)^(0xedb88320u&(0u-(crc&1)));
-    }
-    Put(bytes,bytes.size()-4,static_cast<std::uint32_t>(~crc),4);
 }
 Configuration Original(char const* id) {
     Configuration value; value.design_selection=DesignSelection::original; value.design_id=id;

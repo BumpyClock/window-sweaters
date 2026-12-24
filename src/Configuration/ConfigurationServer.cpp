@@ -174,7 +174,7 @@ struct ConfigurationServer::Impl {
     }
     MutationResult Apply(Message const& request,bool pause_width_only) {
         auto current=SnapshotResult();
-        if (!Valid(request.configuration) || request.request_id==0 || EmptyIdentity(request.client) ||
+        if (request.request_id==0 || EmptyIdentity(request.client) ||
             request.status!=Status::saved ||
             (request.operation!=Operation::mutate && request.operation!=Operation::reset &&
                 request.operation!=Operation::eligibility && request.operation!=Operation::imports &&
@@ -295,7 +295,8 @@ struct ConfigurationServer::Impl {
         }
     }
     Handle CreatePipe() {
-        auto sddl=PipeSecuritySddl();
+        // Logon SID, not user SID: one authenticated logon, not every logon of the user.
+        auto sddl=L"D:P(A;;GRGW;;;"+CurrentIdentity().logon_sid+L")";
         PSECURITY_DESCRIPTOR descriptor=nullptr;
         if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(),SDDL_REVISION_1,&descriptor,nullptr))
             throw std::runtime_error("Cannot create settings pipe security descriptor");
@@ -326,12 +327,10 @@ struct ConfigurationServer::Impl {
                                    WaitForSingleObject(stop.get(),0)!=WAIT_OBJECT_0) {}
                             auto result=future.wait_for(std::chrono::milliseconds(0))==std::future_status::ready?
                                 future.get():MutationResult{Status::shutting_down,SnapshotResult().configuration};
-                            response.operation=Operation::response; response.status=result.status;
-                            response.response_to=request.operation;
-                            response.request_id=request.request_id; response.client=request.client; response.server=server;
-                            response.client_lease=request.client_lease; response.configuration=result.configuration;
-                            response.error=result.error;
-                            response.import_edit=request.import_edit; response.import_failure=result.import_failure;
+                            response=request; response.operation=Operation::response; response.status=result.status;
+                            response.response_to=request.operation; response.server=server;
+                            response.configuration=result.configuration; response.error=result.error;
+                            response.import_failure=result.import_failure;
                         }
                         bytes=Encode(response);
                         if (Transfer(pipe.get(),bytes.data(),static_cast<DWORD>(bytes.size()),true,stop.get())) {
@@ -427,12 +426,6 @@ std::future<MutationResult> ConfigurationServer::SubmitEligibility(applications:
     Message request; request.operation=Operation::eligibility; request.server=impl_->server;
     request.client=impl_->local_client; request.request_id=++impl_->local_request;
     request.configuration.revision=expected_revision; request.eligibility=std::move(mutation);
-    return impl_->Enqueue(request);
-}
-std::future<MutationResult> ConfigurationServer::SubmitImport(ImportMutation mutation,std::uint64_t revision) {
-    Message request; request.operation=Operation::imports; request.server=impl_->server;
-    request.client=impl_->local_client; request.request_id=++impl_->local_request;
-    request.configuration.revision=revision; request.import_edit=std::move(mutation);
     return impl_->Enqueue(request);
 }
 }

@@ -54,13 +54,8 @@ namespace window_sweaters::startup
 
     Result AfterMutation(Command command, OsState state) noexcept
     {
-        auto const decision = Decide(command, state);
-        if (decision.result.outcome == Outcome::AlreadyEffective &&
-            decision.action == Decision::Action::ObserveOnly)
-            return {Outcome::Applied, state};
-        if (decision.action != Decision::Action::ObserveOnly)
-            return {Outcome::NotApplied, state};
-        return decision.result;
+        auto const result = Decide(command, state).result;
+        return result.outcome == Outcome::AlreadyEffective ? Result{Outcome::Applied, state} : result;
     }
 
     struct Controller::Shared

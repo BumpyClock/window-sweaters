@@ -35,7 +35,7 @@ bool Prefix(std::wstring_view alias, std::string_view prefix) {
         CompareStringOrdinal(alias.data(), count, wide.data(), count, TRUE) == CSTR_EQUAL;
 }
 
-} // namespace
+}
 
 namespace detail {
 bool ValidUtf8(std::string_view text) {
@@ -54,7 +54,7 @@ bool ValidChartName(std::string_view name) {
             value == '\\' || value == ':' || value == '#' || value == '=';
     });
 }
-} // namespace detail
+}
 
 Result<ParsedRules> ParseRules(std::string_view document) {
     return detail::CheckedAllocation<ParsedRules>([&]() -> Result<ParsedRules> {
@@ -188,4 +188,4 @@ Result<RuleImportPlan> PlanRuleImport(
     });
 }
 
-} // namespace window_sweaters::imports
+}

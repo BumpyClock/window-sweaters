@@ -79,9 +79,6 @@ struct LifecycleCheck
     HostSnapshot moveSample{};
     HostSnapshot resizeSample{};
     HostSnapshot minimizedSample{};
-    HostSnapshot restoredSample{};
-    HostSnapshot resetSample{};
-    bool hasResetBounds = false;
     std::string failure;
 };
 
@@ -110,7 +107,6 @@ struct Fixture
     DWORD hostProcessId = 0;
     HBRUSH targetBrush = nullptr;
     HBRUSH receiverBrush = nullptr;
-    UINT autoExitSeconds = 0;
     HostState hostState = HostState::Stopped;
     LifecycleCheck lifecycle;
     std::wstring settingsStatus = L"idle";
@@ -1201,7 +1197,6 @@ void AdvanceLifecycleCheck(Fixture& fixture)
             snapshot.overlayVisible && snapshot.shows > check.minimizedSample.shows &&
             SameRect(snapshot.targetBounds, check.resizedHostBounds))
         {
-            check.restoredSample = snapshot;
             AppendLifecycleRecord(fixture, "restored_observed", "host showed the same target decoration after restore", &snapshot);
             check.phase = LifecyclePhase::Resetting;
             check.deadline = now + kLifecycleObservationMilliseconds;
@@ -1226,7 +1221,6 @@ void AdvanceLifecycleCheck(Fixture& fixture)
             snapshot.overlayVisible &&
             ReadOwnedWindowRect(fixture, fixture.target, check.originalBounds, true))
         {
-            check.resetSample = snapshot;
             AppendLifecycleRecord(fixture, "reset_observed", "fixture returned to its original bounds without target destruction", &snapshot);
             FinishLifecycleCheck(fixture, LifecyclePhase::Passed, "move/resize/minimize/restore preserved fullTargetId and clean overlay visibility");
             return;
@@ -2090,7 +2084,6 @@ int RunFixture(const Arguments& arguments)
     }
 
     Fixture fixture;
-    fixture.autoExitSeconds = arguments.autoExitSeconds;
     if (!EnsureEvidencePaths(fixture, arguments.resultFile))
     {
         ShowError(L"Could not prepare a fixture-owned evidence path.");
@@ -2222,8 +2215,8 @@ int RunFixture(const Arguments& arguments)
         DeleteObject(fixture.receiverBrush);
         return 4;
     }
-    if (fixture.autoExitSeconds != 0 &&
-        SetTimer(fixture.target, kAutoExitTimer, fixture.autoExitSeconds * 1000, nullptr) == 0)
+    if (arguments.autoExitSeconds != 0 &&
+        SetTimer(fixture.target, kAutoExitTimer, arguments.autoExitSeconds * 1000, nullptr) == 0)
     {
         ShowError(L"Could not start the fixture auto-exit timer.");
         DestroyWindow(fixture.target);

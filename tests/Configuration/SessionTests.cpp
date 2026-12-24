@@ -2,6 +2,7 @@
 #include "..\..\src\Configuration\Pipe.h"
 #include "..\..\src\Configuration\Storage.h"
 #include "StallPipe.h"
+#include "TestSupport.h"
 #include <atomic>
 #include <condition_variable>
 #include <mutex>
@@ -15,9 +16,6 @@ using namespace window_sweaters::settings;
 namespace {
 std::atomic<int> checks=0;
 void Check(bool value,char const* message) { ++checks; if (!value) throw std::runtime_error(message); }
-std::filesystem::path Self() {
-    wchar_t path[32768]{}; GetModuleFileNameW(nullptr,path,32768); return path;
-}
 struct Gate {
     std::mutex mutex;
     std::condition_variable wake;

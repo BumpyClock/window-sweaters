@@ -10,7 +10,6 @@ namespace window_sweaters::applications {
 
 enum class IdentityKind { PackagedAumid, NormalizedExecutablePath };
 
-// Persistence stores Kind()+Key() and restores through the corresponding validated factory.
 class AppIdentity final {
 public:
     static std::optional<AppIdentity> FromPackagedAumid(std::wstring_view value);

@@ -15,7 +15,7 @@ public:
         std::size_t retainedCpuBytes{}, estimatedGpuBytes{}, uploadTransientBytes{};
         std::size_t peakCpuBytes{}, peakEstimatedGpuBytes{}, surfaces{}, reservations{};
         std::size_t cachedGpuBytes{}, cacheEntries{};
-        std::uint64_t admissions{}, quotaRejected{}, releases{}, releaseGeneration{};
+        std::uint64_t quotaRejected{}, releases{}, releaseGeneration{};
         std::uint64_t cacheAdmissions{}, cacheReleases{};
         HRESULT error{};
     };
@@ -189,7 +189,7 @@ public:
             stats_.retainedCpuBytes+=incoming; stats_.estimatedGpuBytes+=gpu; stats_.uploadTransientBytes+=transient;
             stats_.peakCpuBytes=std::max(stats_.peakCpuBytes,stats_.retainedCpuBytes);
             stats_.peakEstimatedGpuBytes=std::max(stats_.peakEstimatedGpuBytes,stats_.estimatedGpuBytes);
-            stats_.surfaces+=4; ++stats_.reservations; ++stats_.admissions; stats_.error=S_OK;
+            stats_.surfaces+=4; ++stats_.reservations; stats_.error=S_OK;
             return S_OK;
         } catch (...) { stats_.error=E_OUTOFMEMORY; return stats_.error; }
     }

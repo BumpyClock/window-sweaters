@@ -24,6 +24,13 @@ GUID NativeDesktopId(const DesktopId& desktop) noexcept {
     std::memcpy(&result, desktop.bytes.data(), sizeof(result));
     return result;
 }
+
+bool TopLevel(HWND window) noexcept {
+    return GetParent(window) != HWND_MESSAGE
+        && GetAncestor(window, GA_PARENT) == GetDesktopWindow()
+        && GetAncestor(window, GA_ROOT) == window
+        && !(GetWindowLongPtrW(window, GWL_STYLE) & WS_CHILD);
+}
 }
 
 NativeVisibility::NativeVisibility(HWND receiver) noexcept
@@ -103,10 +110,7 @@ bool NativeVisibility::ValidReceiver() const noexcept {
     DWORD pid{};
     return receiver_ && IsWindow(receiver_) && !IsWindowVisible(receiver_)
         && GetWindowThreadProcessId(receiver_, &pid) == ownerThreadId_
-        && pid == GetCurrentProcessId() && GetParent(receiver_) != HWND_MESSAGE
-        && GetAncestor(receiver_, GA_PARENT) == GetDesktopWindow()
-        && GetAncestor(receiver_, GA_ROOT) == receiver_
-        && !(GetWindowLongPtrW(receiver_, GWL_STYLE) & WS_CHILD);
+        && pid == GetCurrentProcessId() && TopLevel(receiver_);
 }
 
 bool NativeVisibility::ValidOverlay(HWND overlay) const noexcept {
@@ -115,10 +119,7 @@ bool NativeVisibility::ValidOverlay(HWND overlay) const noexcept {
     constexpr LONG_PTR required = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT;
     return overlay && overlay != receiver_ && IsWindow(overlay)
         && GetWindowThreadProcessId(overlay, &pid) == ownerThreadId_
-        && pid == GetCurrentProcessId() && GetParent(overlay) != HWND_MESSAGE
-        && GetAncestor(overlay, GA_PARENT) == GetDesktopWindow()
-        && GetAncestor(overlay, GA_ROOT) == overlay
-        && !(GetWindowLongPtrW(overlay, GWL_STYLE) & WS_CHILD)
+        && pid == GetCurrentProcessId() && TopLevel(overlay)
         && (GetWindowLongPtrW(overlay, GWL_EXSTYLE) & required) == required
         && GetClassNameW(overlay, className, static_cast<int>(std::size(className))) != 0
         && std::wcscmp(className, OverlayClass) == 0;
@@ -177,7 +178,6 @@ StartResult NativeVisibility::Start() noexcept {
             suspendRegistration_ = RegisterSuspendResumeNotification(receiver_, DEVICE_NOTIFY_WINDOW_HANDLE);
     }
     if (!sessionRegistered_ || !displayRegistration_ || !suspendRegistration_) {
-        stats_.lastRegistrationError = GetLastError();
         const auto error = LastErrorResult();
         ReleaseRegistrations();
         policy_.Reset();
@@ -372,10 +372,7 @@ HRESULT NativeVisibility::ValidateTarget(const TargetId& target) const noexcept 
     DWORD pid{};
     if (!IsWindow(hwnd) || !GetWindowThreadProcessId(hwnd, &pid))
         return HRESULT_FROM_WIN32(ERROR_INVALID_WINDOW_HANDLE);
-    if (pid != target.pid || GetAncestor(hwnd, GA_ROOT) != hwnd
-        || GetAncestor(hwnd, GA_PARENT) != GetDesktopWindow()
-        || GetParent(hwnd) == HWND_MESSAGE || (GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_CHILD))
-        return E_ACCESSDENIED;
+    if (pid != target.pid || !TopLevel(hwnd)) return E_ACCESSDENIED;
     HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, target.pid);
     if (!process) return LastErrorResult();
     FILETIME start{}, exit{}, kernel{}, user{};
@@ -491,7 +488,6 @@ Observation NativeVisibility::Observe(const ProbeToken& token, HWND overlay) noe
     bool overlayCurrent{};
     if (!overlay) window.overlay = OverlayAssociation::Missing;
     else {
-        if (!CurrentOverlay(overlay, *overlayEpoch)) return failure(E_PENDING);
         result = QueryCurrentDesktop(operation, token, overlay, overlayCurrent, overlay, overlayEpoch);
         if (FAILED(result)) return failure(result);
         if (window.onCurrentDesktop && overlayCurrent) {
@@ -501,13 +497,10 @@ Observation NativeVisibility::Observe(const ProbeToken& token, HWND overlay) noe
             bool guidCurrent{};
             result = QueryDesktop(operation, token, overlay, overlayDesktop, guidCurrent, overlay, overlayEpoch);
             if (result == TYPE_E_ELEMENTNOTFOUND) {
-                window.overlayDesktopCapability = OverlayDesktopCapability::Unsupported;
                 window.overlay = OverlayAssociation::RecreateRequired;
             } else if (FAILED(result)) return failure(result);
             else {
                 if (guidCurrent != overlayCurrent) return failure(E_PENDING);
-                window.overlayDesktop = overlayDesktop;
-                window.overlayDesktopCapability = OverlayDesktopCapability::Available;
                 if (overlayDesktop == window.desktop) return failure(E_PENDING);
                 window.overlay = OverlayAssociation::Mismatched;
             }
@@ -529,8 +522,7 @@ Observation NativeVisibility::Observe(const ProbeToken& token, HWND overlay) noe
     result = QueryFacts(target, window);
     if (SUCCEEDED(result)) result = ValidateTarget(token.target);
     if (FAILED(result)) return failure(result);
-    if (!operation.Authorized(token)) return failure(E_PENDING);
-    if (overlay && !CurrentOverlay(overlay, *overlayEpoch)) return failure(E_PENDING);
+    if (!QueryAuthorized(operation, token, overlay, overlayEpoch)) return failure(E_PENDING);
     stats_.lastQueryError = S_OK;
     return {token, window, S_OK};
 }
@@ -557,8 +549,7 @@ HRESULT NativeVisibility::AssociateOverlay(HWND overlay, const ProbeToken& token
     if (!QueryAuthorized(operation, token, overlay, overlayEpoch)) return E_PENDING;
     if (window.overlay == OverlayAssociation::RecreateRequired) return TYPE_E_ELEMENTNOTFOUND;
     if (window.overlay == OverlayAssociation::CurrentDesktopVerified) return S_OK;
-    if (window.overlay == OverlayAssociation::Mismatched && window.overlayDesktop
-        && window.overlayDesktopCapability == OverlayDesktopCapability::Available) {
+    if (window.overlay == OverlayAssociation::Mismatched) {
         result = ValidateTarget(token.target);
         if (FAILED(result)) return result;
         DesktopId beforeMove;
@@ -577,8 +568,7 @@ HRESULT NativeVisibility::AssociateOverlay(HWND overlay, const ProbeToken& token
         if (!QueryAuthorized(operation, token, overlay, overlayEpoch)) return E_PENDING;
         result = operation.Manager()->MoveWindowToDesktop(overlay, id);
         if (SUCCEEDED(result)) ++stats_.overlayMoves;
-        if (!operation.Authorized(token)) return E_PENDING;
-        if (!CurrentOverlay(overlay, *overlayEpoch)) return E_PENDING;
+        if (!QueryAuthorized(operation, token, overlay, overlayEpoch)) return E_PENDING;
         if (FAILED(result)) {
             RecordFailure(result);
             return result;
@@ -591,8 +581,7 @@ HRESULT NativeVisibility::AssociateOverlay(HWND overlay, const ProbeToken& token
         || finalWindow.overlay != OverlayAssociation::CurrentDesktopVerified || !finalWindow.visible
         || finalWindow.minimized || finalWindow.cloaked || finalWindow.maximized || finalWindow.fullscreen)
         return E_PENDING;
-    if (!operation.Authorized(token)) return E_PENDING;
-    if (!CurrentOverlay(overlay, *overlayEpoch)) return E_PENDING;
+    if (!QueryAuthorized(operation, token, overlay, overlayEpoch)) return E_PENDING;
     return S_OK;
 }
 

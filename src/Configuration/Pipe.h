@@ -28,9 +28,8 @@ struct EndpointIdentity {
     LUID authentication{};
 };
 EndpointIdentity CurrentIdentity();
-std::wstring EndpointName(std::wstring const& suffix = {});
+std::wstring EndpointName(std::wstring const& suffix);
 std::wstring TestEndpointSuffix(std::filesystem::path const& storage_directory);
-std::wstring PipeSecuritySddl();
 bool VerifyPeer(HANDLE pipe, bool server_peer, std::filesystem::path const& expected_image) noexcept;
 bool Transfer(HANDLE pipe, void* bytes, DWORD size, bool write, HANDLE stop = nullptr,
     DWORD timeout = contracts::io_timeout_ms) noexcept;

@@ -2,6 +2,7 @@
 #include "..\..\src\Configuration\Pipe.h"
 #include "..\..\src\Settings\Session.h"
 #include "..\..\src\Host\Appearance.h"
+#include "TestSupport.h"
 #include <atomic>
 #include <condition_variable>
 #include <fstream>
@@ -17,25 +18,11 @@ void Check(bool value,char const* label) {
     ++checks;
     if (!value) throw std::runtime_error(std::string(label)+" (import assertion "+std::to_string(checks)+")");
 }
-std::filesystem::path Self() {
-    wchar_t path[32768]{}; GetModuleFileNameW(nullptr,path,32768); return path;
-}
-std::vector<char> Bytes(std::filesystem::path const& file) {
-    std::ifstream input(file,std::ios::binary); return {std::istreambuf_iterator<char>(input),{}};
-}
 void Write(std::filesystem::path const& file,std::string const& text) {
     std::ofstream output(file,std::ios::binary); output.write(text.data(),static_cast<std::streamsize>(text.size()));
 }
-void Put(std::vector<char>& bytes,std::size_t offset,std::uint64_t value,unsigned count=4) {
-    for (unsigned i=0;i<count;++i) bytes[offset+i]=static_cast<char>((value>>(8*i))&255);
-}
 void WriteRecord(std::filesystem::path const& path,std::vector<char> bytes) {
-    std::uint32_t crc=0xffffffff;
-    for (std::size_t i=0;i<bytes.size()-4;++i) {
-        crc^=static_cast<unsigned char>(bytes[i]);
-        for (unsigned bit=0;bit<8;++bit) crc=(crc>>1)^(0xedb88320u&(0u-(crc&1)));
-    }
-    Put(bytes,bytes.size()-4,static_cast<std::uint32_t>(~crc));
+    Checksum(bytes);
     std::ofstream out(path,std::ios::binary); out.write(bytes.data(),static_cast<std::streamsize>(bytes.size()));
 }
 applications::RunningApplicationWindow Window(std::uintptr_t hwnd,wchar_t const* path) {

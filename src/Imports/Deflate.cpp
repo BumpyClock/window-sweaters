@@ -32,8 +32,7 @@ public:
             ++counts_[length];
             maximum = (std::max)(maximum, length);
         }
-        empty_ = maximum == 0;
-        if (empty_) return !code_alphabet;
+        if (maximum == 0) return !code_alphabet;
         int remaining = 1;
         for (unsigned length = 1; length != 16; ++length) {
             remaining = remaining * 2 - static_cast<int>(counts_[length]);
@@ -49,7 +48,6 @@ public:
         return true;
     }
     bool Decode(Bits& bits, unsigned& symbol) const {
-        if (empty_) return false;
         unsigned code = 0, first = 0, index = 0;
         for (unsigned length = 1; length != 16; ++length) {
             unsigned bit = 0;
@@ -67,7 +65,6 @@ public:
         return false;
     }
 private:
-    bool empty_ = true;
     std::array<unsigned, 16> counts_{};
     std::array<unsigned, 288> symbols_{};
 };
@@ -180,11 +177,6 @@ bool Inflate(std::span<const std::uint8_t> compressed,
     return bits.ConsumedBytes() == compressed.size() && output.size() == limit;
 }
 
-std::uint32_t Be(std::span<const std::uint8_t> bytes) {
-    return (static_cast<std::uint32_t>(bytes[0]) << 24) |
-        (static_cast<std::uint32_t>(bytes[1]) << 16) |
-        (static_cast<std::uint32_t>(bytes[2]) << 8) | bytes[3];
-}
 std::uint32_t Adler(std::span<const std::uint8_t> bytes) {
     std::uint32_t low = 1, high = 0;
     for (const auto byte : bytes) {
@@ -216,19 +208,17 @@ Result<std::monostate> ValidatePngDeflate(std::span<const std::uint8_t> encoded,
         if (w && h) expected += static_cast<std::size_t>(h) * ((w * bits_per_pixel + 7) / 8 + 1);
     std::vector<std::uint8_t> zlib;
     for (std::size_t offset = 8; offset + 12 <= encoded.size();) {
-        const auto length = Be(encoded.subspan(offset, 4));
+        const auto length = BigEndian(encoded.subspan(offset, 4));
         if (std::string_view(reinterpret_cast<const char*>(encoded.data() + offset + 4), 4) == "IDAT")
             zlib.insert(zlib.end(), encoded.begin() + offset + 8, encoded.begin() + offset + 8 + length);
         offset += static_cast<std::size_t>(length) + 12;
     }
-    if (zlib.size() < 6)
-        return Error{ErrorCode::InvalidPng, "PNG image data has no complete zlib stream"};
     std::vector<std::uint8_t> filtered;
     filtered.reserve(expected);
     if (!Inflate(std::span(zlib).subspan(2, zlib.size() - 6), filtered, expected,
         1u << ((zlib[0] >> 4) + 8)))
         return Error{ErrorCode::InvalidPng, "PNG deflate stream is malformed, truncated, or exceeds its scanline bound"};
-    if (Adler(filtered) != Be(std::span(zlib).last(4)))
+    if (Adler(filtered) != BigEndian(std::span(zlib).last(4)))
         return Error{ErrorCode::InvalidPng, "PNG image data Adler-32 mismatch"};
     std::size_t offset = 0;
     for (const auto [w, h] : rows) if (w && h) {

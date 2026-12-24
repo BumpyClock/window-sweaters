@@ -103,25 +103,7 @@ Budget BoundRequest(const RenderRequest& r, const RenderQueueLimits& limits) noe
     const auto errorBytes = b.requestBytes + sizeof(RenderReady);
     b.readyBytes = errorBytes;
     try {
-        auto f = r.frame;
-        if (!std::isfinite(f.widthDip) || !std::isfinite(f.heightDip)
-            || !std::isfinite(f.radiusDip) || !std::isfinite(f.bandDip)
-            || !std::isfinite(f.tuckDip) || !std::isfinite(f.deviceScale)
-            || !std::isfinite(f.dim) || f.widthDip <= 0.f || f.heightDip <= 0.f
-            || f.bandDip > 256.f || f.deviceScale < knitting::MinimumDeviceScale
-            || f.deviceScale > knitting::MaximumDeviceScale || f.dim < 0.f || f.dim > 1.f
-            || ((f.contentWidthPixels == 0) != (f.contentHeightPixels == 0))
-            || (f.anchor != KnitAnchor::Corner && f.anchor != KnitAnchor::Centre))
-            throw std::invalid_argument("Invalid frame");
-        if (f.contentWidthPixels) {
-            f.widthDip = static_cast<float>(f.contentWidthPixels) / f.deviceScale;
-            f.heightDip = static_cast<float>(f.contentHeightPixels) / f.deviceScale;
-        }
-        f.bandDip = std::max(2.f, f.bandDip);
-        f.radiusDip = std::clamp(f.radiusDip, 0.f, std::min(f.widthDip, f.heightDip) * .5f);
-        f.tuckDip = std::max(1.f, f.tuckDip);
-        const float half = std::min(f.widthDip, f.heightDip) * .5f - 2.f;
-        if (f.tuckDip > half) f.tuckDip = half > 1.f ? half : 1.f;
+        const auto f = KnitPreparation::Normalize(r.frame);
         const auto naturalInset = static_cast<std::uint32_t>(std::ceil(f.bandDip * f.deviceScale));
         const auto inset = f.physicalPaddingPixels ? f.physicalPaddingPixels : naturalInset;
         if (static_cast<std::uint64_t>(inset) + 1 < naturalInset
@@ -260,6 +242,11 @@ struct RenderQueue::Impl {
         status.pending = status.pendingBytes = status.ready = status.readyBytes = 0;
     }
 
+    void Fault(HRESULT hr) noexcept {
+        status.error = hr;
+        status.state = RenderQueueState::Faulted;
+    }
+
     void Notify() noexcept {
         if (status.notificationPending) return;
         auto hr = ReceiverError(receiver, owner);
@@ -271,8 +258,7 @@ struct RenderQueue::Impl {
             }
         }
         if (FAILED(hr)) {
-            status.error = hr;
-            status.state = RenderQueueState::Faulted;
+            Fault(hr);
             ++status.notificationFailures;
             ClearWork();
             condition.notify_all();
@@ -387,8 +373,7 @@ struct RenderQueue::Impl {
                 }
             } catch (...) {
                 std::lock_guard lock(mutex);
-                status.error = E_FAIL;
-                status.state = RenderQueueState::Faulted;
+                Fault(E_FAIL);
                 ClearWork();
                 Notify();
             }
@@ -464,18 +449,15 @@ HRESULT RenderQueue::Start(std::uint64_t configRevision, std::uint64_t deviceGen
     p.status.state = RenderQueueState::Running;
     try { p.worker = std::jthread([&p](std::stop_token stop) { p.Run(stop); }); }
     catch (const std::system_error& error) {
-        p.status.state = RenderQueueState::Faulted;
-        p.status.error = HRESULT_FROM_WIN32(static_cast<DWORD>(error.code().value()));
+        p.Fault(HRESULT_FROM_WIN32(static_cast<DWORD>(error.code().value())));
         return p.status.error;
     } catch (...) {
-        p.status.state = RenderQueueState::Faulted;
-        p.status.error = E_OUTOFMEMORY;
+        p.Fault(E_OUTOFMEMORY);
         return p.status.error;
     }
     p.condition.wait(lock, [&] { return p.startupDone; });
     if (FAILED(p.startupResult)) {
-        p.status.state = RenderQueueState::Faulted;
-        p.status.error = p.startupResult;
+        p.Fault(p.startupResult);
         lock.unlock();
         p.worker.join();
         return p.startupResult;
@@ -555,8 +537,7 @@ HRESULT RenderQueue::Cancel(const tracking::TargetId& target) noexcept {
         if (p.lifetimes.size() == p.limits.maxTargetKeys) return Quota;
         try { p.lifetimes.emplace(target.hwnd, Impl::Lifetime{target, 0, 0, true}); }
         catch (...) {
-            p.status.state = RenderQueueState::Faulted;
-            p.status.error = E_OUTOFMEMORY;
+            p.Fault(E_OUTOFMEMORY);
                 p.ClearWork();
                 p.Notify();
             p.condition.notify_one();
@@ -601,8 +582,7 @@ HRESULT RenderQueue::Drain(WPARAM cookie, LPARAM reserved, std::vector<RenderRea
     if (p.status.state == RenderQueueState::Stopped) return E_UNEXPECTED;
     try { results.reserve(results.size() + p.ready.size()); }
     catch (...) {
-        p.status.state = RenderQueueState::Faulted;
-        p.status.error = E_OUTOFMEMORY;
+        p.Fault(E_OUTOFMEMORY);
         p.status.notificationPending = false;
         p.ClearWork();
         p.condition.notify_one();

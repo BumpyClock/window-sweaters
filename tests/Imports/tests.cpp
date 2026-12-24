@@ -835,7 +835,7 @@ void FileTest() {
     std::filesystem::remove(oversized);
     std::filesystem::remove(truncated);
 }
-} // namespace
+}
 
 int main() {
     const auto apartment = CoInitializeEx(nullptr, COINIT_MULTITHREADED);

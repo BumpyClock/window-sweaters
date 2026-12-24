@@ -60,7 +60,6 @@ private:
     std::vector<Rule> rules_;
 };
 
-// The whole document fails on an invalid noncomment line; no partial import.
 Result<ParsedRules> ParseRules(std::string_view document);
 const Rule* LongestPrefix(const ParsedRules&, std::wstring_view verified_alias);
 
@@ -83,8 +82,6 @@ struct RuleImportPlan {
     std::vector<RuleResolution> resolutions;
     std::vector<BoundRule> bindings;
 };
-// One longest-prefix winner per verified identity, with source-order ties.
-// An ambiguous winning rule produces diagnostics but never a binding.
 Result<RuleImportPlan> PlanRuleImport(
     const ParsedRules&, std::span<const applications::AppMetadata> verified_metadata);
 
@@ -123,8 +120,6 @@ struct FileImport {
     DecodedChart chart;
     LocalFileIdentity source_identity; // Import evidence, NOT a persisted chart reference.
 };
-// Absolute drive paths only, fixed/removable local disks, no reparse traversal.
-// Reads a bounded, stable ordinary file without writes or execution.
 Result<FileImport> ImportPngFile(std::wstring_view absolute_path);
 Result<std::string> ImportRulesFile(std::wstring_view absolute_path);
 
@@ -153,7 +148,6 @@ public:
     ImportCatalogue() = default;
     const ParsedRules& PersonalRules() const noexcept { return rules_; }
     std::span<const ImportedChart> Charts() const noexcept { return charts_; }
-    // Last allocated asset revision, retained even after the final removal.
     std::uint64_t RevisionHighWater() const noexcept { return revision_high_water_; }
     const ImportedChart* FindById(std::string_view) const noexcept;
     const ImportedChart* FindByName(std::string_view) const noexcept;
@@ -195,4 +189,4 @@ struct StoredCatalogue {
 Result<StoredCatalogue> StoreCatalogue(const ImportCatalogue&);
 Result<ImportCatalogue> RestoreCatalogue(const StoredCatalogue&);
 
-} // namespace window_sweaters::imports
+}

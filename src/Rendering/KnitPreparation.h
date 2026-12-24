@@ -60,6 +60,7 @@ struct KnitRenderControl {
 
 class KnitPreparation {
 public:
+    static KnitFrameSpec Normalize(KnitFrameSpec frame);
     static KnitPerimeter PreparePerimeter(const KnitFrameSpec& frame,
         knitting::TileSpec tile, knitting::TileCache& cache,
         const KnitRenderControl& control = {});

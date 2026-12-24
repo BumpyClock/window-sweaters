@@ -70,10 +70,6 @@ std::wstring EndpointName(std::wstring const& suffix) {
     return L"\\\\.\\pipe\\WindowSweaters."+identity.user_sid+L"."+identity.logon_sid+
         (suffix.empty()?L"":L"."+suffix);
 }
-std::wstring PipeSecuritySddl() {
-    // Logon SID, not user SID: one authenticated logon, not every logon of the user.
-    return L"D:P(A;;GRGW;;;"+CurrentIdentity().logon_sid+L")";
-}
 std::wstring TestEndpointSuffix(std::filesystem::path const& storage_directory) {
     auto path=std::filesystem::weakly_canonical(std::filesystem::absolute(storage_directory)).native();
     std::uint64_t hash=14695981039346656037ull;

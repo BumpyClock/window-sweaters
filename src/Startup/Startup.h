@@ -43,7 +43,7 @@ namespace window_sweaters::startup
     {
         enum class Action { ObserveOnly, RequestEnable, Disable };
         Action action{Action::ObserveOnly};
-        Result result; // Current observation, not a predicted mutation result.
+        Result result;
     };
     [[nodiscard]] Decision Decide(Command command, OsState state) noexcept;
     [[nodiscard]] std::optional<bool> EffectiveEnabled(OsState state) noexcept;
@@ -103,7 +103,6 @@ namespace window_sweaters::startup
     public:
         explicit Controller(Consumer consumer,
             DesiredPreference savedDesired = DesiredPreference::Off);
-        // Injection is for isolated tests; native creation exposes no direct mutation backend.
         explicit Controller(std::shared_ptr<Backend> backend, Consumer consumer,
             DesiredPreference savedDesired = DesiredPreference::Off);
         ~Controller();

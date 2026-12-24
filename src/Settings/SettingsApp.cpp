@@ -348,7 +348,11 @@ struct SettingsApp : ApplicationT<SettingsApp,Markup::IXamlMetadataProvider> {
         }
         return grid;
     }
-    static StackPanel Stack(double spacing) { StackPanel panel; panel.Spacing(spacing); return panel; }
+    static StackPanel Stack(double spacing,std::initializer_list<UIElement> children) {
+        StackPanel panel; panel.Spacing(spacing);
+        for (auto const& child:children) panel.Children().Append(child);
+        return panel;
+    }
     void BuildLayout() {
         LoadStyles();
         status_=TextBlock{}; status_.Text(L"Connecting to host…"); status_.TextWrapping(TextWrapping::Wrap);
@@ -356,7 +360,7 @@ struct SettingsApp : ApplicationT<SettingsApp,Markup::IXamlMetadataProvider> {
         AutomationProperties::SetLiveSetting(status_,Automation::Peers::AutomationLiveSetting::Polite);
         reset_=Button{}; reset_.Content(box_value(L"Reset preserved configuration…")); reset_.MinHeight(44);
         reset_.Visibility(Visibility::Collapsed); AutomationProperties::SetName(reset_,L"Reset preserved configuration");
-        auto status_panel=Stack(8); status_panel.Children().Append(status_); status_panel.Children().Append(reset_);
+        auto status_panel=Stack(8,{status_,reset_});
 
         preview_image_=Image{}; preview_image_.MaxWidth(528); preview_image_.MaxHeight(268); preview_image_.MinHeight(160);
         preview_image_.Stretch(Media::Stretch::Uniform); preview_image_.HorizontalAlignment(HorizontalAlignment::Center);
@@ -371,9 +375,7 @@ struct SettingsApp : ApplicationT<SettingsApp,Markup::IXamlMetadataProvider> {
         width_.StepFrequency(0.5); width_.Value(contracts::default_width_dip);
         AutomationProperties::SetName(width_,L"Border width");
         AutomationProperties::SetHelpText(width_,L"Exterior border width, from 2 to 64 device-independent pixels.");
-        auto preview_panel=Stack(12);
-        for (auto const& child:std::initializer_list<UIElement>{Section(L"Preview"),preview_image_,preview_status_,pause_,width_label_,width_})
-            preview_panel.Children().Append(child);
+        auto preview_panel=Stack(12,{Section(L"Preview"),preview_image_,preview_status_,pause_,width_label_,width_});
 
         design_=ComboBox{}; design_.Header(box_value(L"Original design")); design_.HorizontalAlignment(HorizontalAlignment::Stretch);
         AutomationProperties::SetName(design_,L"Original design");
@@ -396,46 +398,22 @@ struct SettingsApp : ApplicationT<SettingsApp,Markup::IXamlMetadataProvider> {
         stitch_=ComboBox{}; stitch_.Header(box_value(L"Plain stitch")); stitch_.HorizontalAlignment(HorizontalAlignment::Stretch);
         for (auto name:{L"Stockinette",L"Rib",L"Garter"}) stitch_.Items().Append(box_value(name));
         stitch_.SelectedIndex(0); AutomationProperties::SetName(stitch_,L"Plain stitch");
-        plain_group_=Stack(12);
-        plain_group_.Children().Append(material_); plain_group_.Children().Append(stitch_);
-        plain_group_.Children().Append(Caption(L"Raised material uses stockinette; Pattern knit restores the selected plain stitch."));
+        plain_group_=Stack(12,{material_,stitch_,
+            Caption(L"Raised material uses stockinette; Pattern knit restores the selected plain stitch.")});
         rows_label_=TextBlock{}; rows_label_.Text(L"Stitch size: 6 rows across the border");
         rows_=Slider{}; rows_.Minimum(contracts::minimum_stitch_rows); rows_.Maximum(contracts::maximum_stitch_rows);
         rows_.StepFrequency(0.5); rows_.Value(6);
         AutomationProperties::SetName(rows_,L"Stitch rows across border");
         AutomationProperties::SetHelpText(rows_,L"1.5 to 12 rows across the band. More rows make smaller stitches.");
-        color_=ColorPicker{}; color_.Color(ToColor(contracts::Configuration{}.yarn_argb)); color_.IsAlphaEnabled(false);
-        color_.IsMoreButtonVisible(false); color_.MaxWidth(480);
-        AutomationProperties::SetName(color_,L"Base yarn color");
-        yarn_swatch_=Border{}; ApplyStyle(yarn_swatch_,L"WsSwatch");
-        yarn_hex_=TextBlock{}; yarn_hex_.VerticalAlignment(VerticalAlignment::Center); StyleSecondary(yarn_hex_);
-        TextBlock yarn_title; yarn_title.Text(L"Base yarn color (opaque)"); yarn_title.VerticalAlignment(VerticalAlignment::Center);
-        auto yarn_header=StackPanel{}; yarn_header.Orientation(Orientation::Horizontal); yarn_header.Spacing(12);
-        yarn_header.Children().Append(yarn_swatch_); yarn_header.Children().Append(yarn_title); yarn_header.Children().Append(yarn_hex_);
-        yarn_expander_=Expander{}; yarn_expander_.HorizontalAlignment(HorizontalAlignment::Stretch);
-        yarn_expander_.HorizontalContentAlignment(HorizontalAlignment::Stretch);
-        yarn_expander_.Header(yarn_header); yarn_expander_.Content(color_); UpdateYarnSummary();
+        BuildColorExpander(color_,yarn_swatch_,yarn_hex_,yarn_expander_,L"Base yarn color",contracts::Configuration{}.yarn_argb);
         base_override_=ToggleSwitch{}; base_override_.Header(box_value(L"Use my base color for every sweater"));
         base_override_.OnContent(box_value(L"On")); base_override_.OffContent(box_value(L"Off"));
         AutomationProperties::SetName(base_override_,L"Use my base color for every sweater");
-        base_color_=ColorPicker{}; base_color_.Color(ToColor(contracts::default_base_override_argb));
-        base_color_.IsAlphaEnabled(false); base_color_.IsMoreButtonVisible(false); base_color_.MaxWidth(480);
-        AutomationProperties::SetName(base_color_,L"My base color");
-        base_swatch_=Border{}; ApplyStyle(base_swatch_,L"WsSwatch");
-        base_hex_=TextBlock{}; base_hex_.VerticalAlignment(VerticalAlignment::Center); StyleSecondary(base_hex_);
-        TextBlock base_title; base_title.Text(L"My base color (opaque)"); base_title.VerticalAlignment(VerticalAlignment::Center);
-        auto base_header=StackPanel{}; base_header.Orientation(Orientation::Horizontal); base_header.Spacing(12);
-        base_header.Children().Append(base_swatch_); base_header.Children().Append(base_title); base_header.Children().Append(base_hex_);
-        base_expander_=Expander{}; base_expander_.HorizontalAlignment(HorizontalAlignment::Stretch);
-        base_expander_.HorizontalContentAlignment(HorizontalAlignment::Stretch);
-        base_expander_.Header(base_header); base_expander_.Content(base_color_); UpdateBaseSummary();
-        auto appearance=Stack(12);
-        appearance.Children().Append(Section(L"Appearance")); appearance.Children().Append(design_);
-        appearance.Children().Append(Caption(L"Original charts keep their authored stitches, material, corners and cuffs. By app keeps mapped palettes and samples unknown app icons. Shared Zigzag samples each app's colors. Automatic previews are representative, not a selected app."));
-        appearance.Children().Append(plain_group_); appearance.Children().Append(rows_label_); appearance.Children().Append(rows_);
-        appearance.Children().Append(yarn_expander_);
-        appearance.Children().Append(base_override_); appearance.Children().Append(base_expander_);
-        appearance.Children().Append(Caption(L"Replaces each app's base yarn and the base yarn above. Other yarns shift to suit your color so every pattern stays readable. Imported PNG charts keep their exact pixels, and a precise application color still wins."));
+        BuildColorExpander(base_color_,base_swatch_,base_hex_,base_expander_,L"My base color",contracts::default_base_override_argb);
+        auto appearance=Stack(12,{Section(L"Appearance"),design_,
+            Caption(L"Original charts keep their authored stitches, material, corners and cuffs. By app keeps mapped palettes and samples unknown app icons. Shared Zigzag samples each app's colors. Automatic previews are representative, not a selected app."),
+            plain_group_,rows_label_,rows_,yarn_expander_,base_override_,base_expander_,
+            Caption(L"Replaces each app's base yarn and the base yarn above. Other yarns shift to suit your color so every pattern stays readable. Imported PNG charts keep their exact pixels, and a precise application color still wins.")});
 
         apps_status_=TextBlock{}; apps_status_.Text(L"Loading host-owned application list…");
         apps_status_.TextWrapping(TextWrapping::Wrap); StyleSecondary(apps_status_);
@@ -451,42 +429,32 @@ struct SettingsApp : ApplicationT<SettingsApp,Markup::IXamlMetadataProvider> {
         apps_list_=ListView{}; apps_list_.MaxHeight(340);
         apps_list_.SelectionMode(ListViewSelectionMode::None);
         AutomationProperties::SetName(apps_list_,L"Running applications and saved non-running choices");
-        auto apps=Stack(12);
-        apps.Children().Append(Section(L"Applications")); apps.Children().Append(apps_status_);
-        apps.Children().Append(ButtonGrid({apps_all_on_,apps_all_off_})); apps.Children().Append(apps_default_);
-        apps.Children().Append(Caption(L"All on/off also clears saved choices. Changing only the default preserves explicit choices. Identity comes from supported Windows properties, not publisher verification."));
-        apps.Children().Append(apps_list_);
+        auto apps=Stack(12,{Section(L"Applications"),apps_status_,ButtonGrid({apps_all_on_,apps_all_off_}),apps_default_,
+            Caption(L"All on/off also clears saved choices. Changing only the default preserves explicit choices. Identity comes from supported Windows properties, not publisher verification."),
+            apps_list_});
 
         BuildImports();
         rules_save_.Style(Builtin(L"AccentButtonStyle"));
         personal_summary_=Caption(L"Connecting to host…");
-        auto personal_header=Stack(2);
-        personal_header.Children().Append(Group(L"Personal designs")); personal_header.Children().Append(personal_summary_);
-        auto personal=Stack(16);
-        personal.Children().Append(Caption(L"Rules: executable prefix = #RRGGBB [chart name]. Only verified Windows executable metadata binds rules; unmatched and ambiguous rules remain unbound. No chart means plain knit. PNGs retain their exact yarn colors."));
-        personal.Children().Append(rules_); personal.Children().Append(ButtonGrid({rules_save_,rules_import_}));
-        personal.Children().Append(Group(L"Rule diagnostics (a matched identity may still lose to a longer prefix)"));
-        personal.Children().Append(rule_diagnostics_);
-        personal.Children().Append(Group(L"Saved bindings (applied)")); personal.Children().Append(saved_bindings_);
-        personal.Children().Append(Group(L"PNG charts")); personal.Children().Append(chart_name_); personal.Children().Append(charts_);
-        personal.Children().Append(chart_summary_);
-        personal.Children().Append(ButtonGrid({chart_select_,chart_plain_,chart_add_,chart_replace_,chart_remove_}));
-        personal.Children().Append(Group(L"Precise application color")); personal.Children().Append(color_app_);
-        personal.Children().Append(app_rgb_); personal.Children().Append(app_color_save_);
-        personal_expander_=Expander{}; personal_expander_.HorizontalAlignment(HorizontalAlignment::Stretch);
-        personal_expander_.HorizontalContentAlignment(HorizontalAlignment::Stretch);
-        personal_expander_.Header(personal_header); personal_expander_.Content(personal);
-        AutomationProperties::SetName(personal_expander_,L"Personal designs");
-        auto personal_region=Stack(8);
-        personal_region.Children().Append(personal_expander_); personal_region.Children().Append(import_status_);
+        auto personal_header=Stack(2,{Group(L"Personal designs"),personal_summary_});
+        auto personal=Stack(16,{
+            Caption(L"Rules: executable prefix = #RRGGBB [chart name]. Only verified Windows executable metadata binds rules; unmatched and ambiguous rules remain unbound. No chart means plain knit. PNGs retain their exact yarn colors."),
+            rules_,ButtonGrid({rules_save_,rules_import_}),
+            Group(L"Rule diagnostics (a matched identity may still lose to a longer prefix)"),rule_diagnostics_,
+            Group(L"Saved bindings (applied)"),saved_bindings_,
+            Group(L"PNG charts"),chart_name_,charts_,chart_summary_,
+            ButtonGrid({chart_select_,chart_plain_,chart_add_,chart_replace_,chart_remove_}),
+            Group(L"Precise application color"),color_app_,app_rgb_,app_color_save_});
+        Expander personal_expander; personal_expander.HorizontalAlignment(HorizontalAlignment::Stretch);
+        personal_expander.HorizontalContentAlignment(HorizontalAlignment::Stretch);
+        personal_expander.Header(personal_header); personal_expander.Content(personal);
+        AutomationProperties::SetName(personal_expander,L"Personal designs");
+        auto personal_region=Stack(8,{personal_expander,import_status_});
 
         auto heading=Heading(L"Window Sweaters",L"TitleTextBlockStyle",Automation::Peers::AutomationHeadingLevel::Level1);
-        auto header=Stack(4); header.Children().Append(heading);
-        header.Children().Append(Caption(L"Native knitted borders. Closing settings keeps decoration running."));
-        left_=Stack(16); left_.Children().Append(header);
-        left_.Children().Append(Card(status_panel)); left_.Children().Append(Card(preview_panel));
-        right_=Stack(16); right_.Children().Append(Card(appearance)); right_.Children().Append(Card(apps));
-        right_.Children().Append(personal_region);
+        auto header=Stack(4,{heading,Caption(L"Native knitted borders. Closing settings keeps decoration running.")});
+        auto left=Stack(16,{header,Card(status_panel),Card(preview_panel)});
+        right_=Stack(16,{Card(appearance),Card(apps),personal_region});
         startup_toggle_=ToggleSwitch{};
         startup_toggle_.Header(box_value(L"Start at sign-in"));
         startup_toggle_.OnContent(box_value(L"On")); startup_toggle_.OffContent(box_value(L"Off"));
@@ -496,8 +464,7 @@ struct SettingsApp : ApplicationT<SettingsApp,Markup::IXamlMetadataProvider> {
         startup_status_.Text(L"Checking Windows startup state…");
         AutomationProperties::SetName(startup_status_,L"Windows startup state and saved preference");
         AutomationProperties::SetLiveSetting(startup_status_,Automation::Peers::AutomationLiveSetting::Polite);
-        auto preferences=Stack(8); preferences.Children().Append(Section(L"Preferences"));
-        preferences.Children().Append(startup_toggle_); preferences.Children().Append(startup_status_);
+        auto preferences=Stack(8,{Section(L"Preferences"),startup_toggle_,startup_status_});
         right_.Children().Append(Card(preferences));
 
         root_=Grid{}; root_.Margin(Thickness{24}); root_.ColumnSpacing(24);
@@ -507,11 +474,11 @@ struct SettingsApp : ApplicationT<SettingsApp,Markup::IXamlMetadataProvider> {
         for (int row=0;row<2;++row) {
             RowDefinition definition; definition.Height(GridLength{1,GridUnitType::Auto}); root_.RowDefinitions().Append(definition);
         }
-        Grid::SetRow(left_,0); Grid::SetColumn(left_,0); Grid::SetRow(right_,0); Grid::SetColumn(right_,1);
-        root_.Children().Append(left_); root_.Children().Append(right_);
+        Grid::SetRow(left,0); Grid::SetColumn(left,0); Grid::SetRow(right_,0); Grid::SetColumn(right_,1);
+        root_.Children().Append(left); root_.Children().Append(right_);
         scroll_=ScrollViewer{}; scroll_.HorizontalScrollBarVisibility(ScrollBarVisibility::Disabled);
         scroll_.HorizontalScrollMode(ScrollMode::Disabled); scroll_.Content(root_);
-        page_=Grid{}; ApplyStyle(page_,L"WsPage"); page_.Children().Append(scroll_); window_.Content(page_);
+        Grid page; ApplyStyle(page,L"WsPage"); page.Children().Append(scroll_); window_.Content(page);
     }
     void ApplyLayoutClass(double width) {
         bool wide=wide_?width>=820:width>=860;
@@ -535,17 +502,27 @@ struct SettingsApp : ApplicationT<SettingsApp,Markup::IXamlMetadataProvider> {
         SetWindowPos(window,nullptr,info.rcWork.left+(available_width-width)/2,info.rcWork.top+(available_height-height)/2,
                      width,height,SWP_NOZORDER|SWP_NOACTIVATE);
     }
-    void UpdateYarnSummary() {
-        auto color=color_.Color(); wchar_t hex[8]{};
-        swprintf_s(hex,L"#%02X%02X%02X",color.R,color.G,color.B);
-        yarn_hex_.Text(hex); yarn_swatch_.Background(Media::SolidColorBrush{color});
-        AutomationProperties::SetName(yarn_expander_,hstring(L"Base yarn color ")+hex+L", expand to edit");
+    static void UpdateColorSummary(ColorPicker const& picker,Border const& swatch,TextBlock const& hex,
+        Expander const& expander,wchar_t const* name) {
+        auto color=picker.Color(); wchar_t text[8]{};
+        swprintf_s(text,L"#%02X%02X%02X",color.R,color.G,color.B);
+        hex.Text(text); swatch.Background(Media::SolidColorBrush{color});
+        AutomationProperties::SetName(expander,hstring(name)+L" "+text+L", expand to edit");
     }
-    void UpdateBaseSummary() {
-        auto color=base_color_.Color(); wchar_t hex[8]{};
-        swprintf_s(hex,L"#%02X%02X%02X",color.R,color.G,color.B);
-        base_hex_.Text(hex); base_swatch_.Background(Media::SolidColorBrush{color});
-        AutomationProperties::SetName(base_expander_,hstring(L"My base color ")+hex+L", expand to edit");
+    void UpdateYarnSummary() { UpdateColorSummary(color_,yarn_swatch_,yarn_hex_,yarn_expander_,L"Base yarn color"); }
+    void UpdateBaseSummary() { UpdateColorSummary(base_color_,base_swatch_,base_hex_,base_expander_,L"My base color"); }
+    void BuildColorExpander(ColorPicker& picker,Border& swatch,TextBlock& hex,Expander& expander,wchar_t const* name,
+        std::uint32_t argb) {
+        picker=ColorPicker{}; picker.Color(ToColor(argb)); picker.IsAlphaEnabled(false);
+        picker.IsMoreButtonVisible(false); picker.MaxWidth(480);
+        AutomationProperties::SetName(picker,name);
+        swatch=Border{}; ApplyStyle(swatch,L"WsSwatch");
+        hex=TextBlock{}; hex.VerticalAlignment(VerticalAlignment::Center); StyleSecondary(hex);
+        TextBlock title; title.Text(hstring(name)+L" (opaque)"); title.VerticalAlignment(VerticalAlignment::Center);
+        auto header=Stack(12,{swatch,title,hex}); header.Orientation(Orientation::Horizontal);
+        expander=Expander{}; expander.HorizontalAlignment(HorizontalAlignment::Stretch);
+        expander.HorizontalContentAlignment(HorizontalAlignment::Stretch);
+        expander.Header(header); expander.Content(picker); UpdateColorSummary(picker,swatch,hex,expander,name);
     }
     void BuildImports() {
         import_status_=TextBlock{}; import_status_.Text(L"Connecting to host…");
@@ -640,10 +617,12 @@ struct SettingsApp : ApplicationT<SettingsApp,Markup::IXamlMetadataProvider> {
             });
         });
     }
+    static contracts::ChartMetadata const* FindChart(std::vector<contracts::ChartMetadata> const& charts,std::string const& id) {
+        auto found=std::ranges::find(charts,id,&contracts::ChartMetadata::id);
+        return found==charts.end()?nullptr:&*found;
+    }
     contracts::ChartMetadata const* ChartById(std::string const& id) const {
-        if (!rendered_imports_) return nullptr;
-        auto found=std::ranges::find(rendered_imports_->charts,id,&contracts::ChartMetadata::id);
-        return found==rendered_imports_->charts.end()?nullptr:&*found;
+        return rendered_imports_?FindChart(rendered_imports_->charts,id):nullptr;
     }
     static hstring ChartLabel(contracts::ChartMetadata const& chart) {
         return to_hstring(chart.name)+L" · revision "+to_hstring(chart.revision);
@@ -747,29 +726,25 @@ struct SettingsApp : ApplicationT<SettingsApp,Markup::IXamlMetadataProvider> {
     };
     hstring ChartResult(PendingChart const& pending,contracts::ImportPreferences const& p,std::string const& highlighted,
         hstring const& design) const {
-        auto find=[&](std::vector<contracts::ChartMetadata> const& charts,std::string const& id) {
-            auto found=std::ranges::find(charts,id,&contracts::ChartMetadata::id);
-            return found==charts.end()?nullptr:&*found;
-        };
         using Kind=settings::ChartMutation;
         auto apply=L" Select “Use selected chart” to apply it.";
         if (pending.kind==Kind::add) {
-            auto const* chart=highlighted.empty()?nullptr:find(p.charts,highlighted);
+            auto const* chart=highlighted.empty()?nullptr:FindChart(p.charts,highlighted);
             return chart?L"Imported "+ChartLabel(*chart)+L". It is highlighted, not applied."+apply:
                 L"Imported "+to_hstring(pending.name)+L". Choose it in the list, then select “Use selected chart”.";
         }
         if (pending.kind==Kind::replace) {
-            auto const* chart=find(p.charts,pending.id);
+            auto const* chart=FindChart(p.charts,pending.id);
             if (!chart) return {};
             return L"Replaced "+ChartLabel(*chart)+(p.selected_id==pending.id?hstring{L". It is active in the preview."}:
                 hstring{L". It is not applied."}+apply);
         }
         if (pending.kind==Kind::remove) {
-            auto const* chart=find(pending.before,pending.id);
+            auto const* chart=FindChart(pending.before,pending.id);
             return L"Removed "+(chart?to_hstring(chart->name):hstring{L"the imported chart"})+L".";
         }
         if (pending.kind==Kind::select) {
-            auto const* chart=find(p.charts,pending.id);
+            auto const* chart=FindChart(p.charts,pending.id);
             return p.selected_id==pending.id&&chart?L"Using imported chart "+ChartLabel(*chart)+L" in the preview.":
                 hstring{L"The imported chart selection was not retained by the host."};
         }
@@ -868,14 +843,10 @@ struct SettingsApp : ApplicationT<SettingsApp,Markup::IXamlMetadataProvider> {
     }
     void ChangeApps(applications::EligibilityMutation mutation) {
         if (updating_apps_ || !apps_session_ || !presentation_ready_ || presentation_failed_) return;
-        if (!apps_draft_.CanEdit()) {
-            DrawApps(apps_draft_.Controls()); return;
-        }
-        auto generation=apps_session_->Change(apps_draft_.Displayed(),mutation);
-        if (!generation) { DrawApps(apps_draft_.Controls()); return; }
-        apps_draft_.Begin(generation,mutation);
+        auto generation=apps_draft_.CanEdit()?apps_session_->Change(apps_draft_.Displayed(),mutation):0;
+        if (generation) apps_draft_.Begin(generation,mutation);
         DrawApps(apps_draft_.Controls());
-        EnableApps(apps_draft_.CanInteract()); apps_status_.Text(L"Saving application choice…");
+        if (generation) { EnableApps(apps_draft_.CanInteract()); apps_status_.Text(L"Saving application choice…"); }
     }
     struct AppRow {
         StackPanel panel{nullptr};
@@ -1240,8 +1211,8 @@ struct SettingsApp : ApplicationT<SettingsApp,Markup::IXamlMetadataProvider> {
         }
         auto const& imported_selection=configuration.imports.selected_id;
         if (!imported_selection.empty()) {
-            auto chart=std::ranges::find(configuration.imports.charts,imported_selection,&contracts::ChartMetadata::id);
-            preview_label=chart==configuration.imports.charts.end()?preview_label+L" · selected imported chart metadata unavailable":
+            auto const* chart=FindChart(configuration.imports.charts,imported_selection);
+            preview_label=!chart?preview_label+L" · selected imported chart metadata unavailable":
                 L"Imported "+to_hstring(chart->name)+L" · revision "+to_hstring(chart->revision)+L" · "+preview_label;
         } else if (configuration.design_selection==contracts::DesignSelection::by_app)
             preview_label=preview_label+L" · representative Finder palette; actual apps differ";
@@ -1355,9 +1326,9 @@ struct SettingsApp : ApplicationT<SettingsApp,Markup::IXamlMetadataProvider> {
     TextBlock width_label_{nullptr},status_{nullptr};
     Button reset_{nullptr};
     ResourceDictionary styles_{nullptr};
-    Grid page_{nullptr},root_{nullptr};
-    StackPanel left_{nullptr},right_{nullptr},plain_group_{nullptr};
-    Expander yarn_expander_{nullptr},base_expander_{nullptr},personal_expander_{nullptr};
+    Grid root_{nullptr};
+    StackPanel right_{nullptr},plain_group_{nullptr};
+    Expander yarn_expander_{nullptr},base_expander_{nullptr};
     Border yarn_swatch_{nullptr},base_swatch_{nullptr};
     TextBlock yarn_hex_{nullptr},base_hex_{nullptr},saved_bindings_{nullptr},personal_summary_{nullptr};
     bool wide_{true};

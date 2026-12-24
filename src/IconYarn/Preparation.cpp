@@ -89,7 +89,6 @@ PreparationWorker::~PreparationWorker() { Stop(); }
 SubmitStatus PreparationWorker::Submit(const WorkRequest& request) {
     std::lock_guard lock(mutex_);
     if (stopping_) return SubmitStatus::Stopped;
-    if (!Valid(request.Token(), *request.Input())) return SubmitStatus::Invalid;
     for (const auto& job : jobs_) {
         for (const auto& waiting : job->subscribers) {
             if (waiting.Token().targetId != request.Token().targetId) continue;
@@ -120,7 +119,6 @@ SubmitStatus PreparationWorker::Submit(const WorkRequest& request) {
     for (auto& job : jobs_) {
         if (*job->input != *request.Input()) continue;
         job->subscribers.push_back(request);
-        ++statistics_.deduplicated;
         ++statistics_.subscribers;
         statistics_.pendingBytes += bytes;
         return SubmitStatus::Deduplicated;
@@ -182,10 +180,6 @@ PreparationStatistics PreparationWorker::Statistics() const {
     std::lock_guard lock(mutex_);
     auto result = statistics_;
     result.pendingJobs = jobs_.size();
-    result.running = static_cast<std::size_t>(std::count_if(
-        jobs_.begin(), jobs_.end(), [](const auto& job) { return job->running; }));
-    result.queued = result.pendingJobs - result.running;
-    result.completed = completed_.size();
     result.cacheEntries = cache_.size();
     return result;
 }

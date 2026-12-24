@@ -21,7 +21,6 @@ constexpr std::uint32_t wool[] = {0xffd1495b, 0xff4e8098, 0xffedae49, 0xff7c9885
 constexpr std::uint32_t sorbet[] = {0xfff08ca4, 0xff7fc6c4, 0xffffc978, 0xffb08ed4, 0xff8fce90, 0xffff9f7a, 0xff8ab6f0, 0xffe5a3d0};
 constexpr std::uint32_t forest[] = {0xff4a6b52, 0xff7d8f5c, 0xff3f6b6e, 0xff8a7248, 0xff5c6b8a, 0xff6b5344, 0xff2f5e4a};
 constexpr std::uint32_t mono[] = {0xff9aa0a6, 0xff7c8288, 0xffb4bac0, 0xff686e74, 0xff8d939a};
-constexpr std::uint32_t cream = 0xfff6f0de;
 
 std::uint32_t Mix(std::uint32_t hash) noexcept {
     hash ^= hash >> 16; hash *= 0x85ebca6b;
@@ -130,35 +129,6 @@ std::uint32_t FallbackColor(std::wstring_view key, Basket basket) noexcept {
     return colors[StableHash(key) % colors.size()];
 }
 
-std::uint32_t ZigzagContrast(std::uint32_t base) noexcept {
-    const double r = ((base >> 16) & 255) / 255.0, g = ((base >> 8) & 255) / 255.0, b = (base & 255) / 255.0;
-    const double maximum = std::max({r, g, b}), minimum = std::min({r, g, b});
-    double lightness = (maximum + minimum) / 2, hue = 0, saturation = 0;
-    if (lightness < 0.62) return cream;
-    if (maximum != minimum) {
-        const double delta = maximum - minimum;
-        saturation = lightness > 0.5 ? delta / (2 - maximum - minimum) : delta / (maximum + minimum);
-        hue = maximum == r ? (g - b) / delta + (g < b ? 6 : 0) :
-            maximum == g ? (b - r) / delta + 2 : (r - g) / delta + 4;
-        hue /= 6;
-    }
-    lightness -= 0.26;
-    const double q = lightness < 0.5 ? lightness * (1 + saturation) :
-        lightness + saturation - lightness * saturation;
-    const double p = 2 * lightness - q;
-    const std::array<double, 3> positions{hue + 1.0 / 3, hue, hue - 1.0 / 3};
-    std::array<std::uint32_t, 3> channels{};
-    for (std::size_t i = 0; i < positions.size(); ++i) {
-        double c = positions[i];
-        if (c < 0) c += 1;
-        if (c > 1) c -= 1;
-        const double value = c < 1.0 / 6 ? p + (q - p) * 6 * c : c < 0.5 ? q :
-            c < 2.0 / 3 ? p + (q - p) * (2.0 / 3 - c) * 6 : p;
-        channels[i] = static_cast<std::uint32_t>(value * 255);
-    }
-    return 0xff000000u | (channels[0] << 16) | (channels[1] << 8) | channels[2];
-}
-
 ResolutionResult ResolveAppearance(
     const applications::AppIdentity* application, const ResolverSettings& settings,
     std::span<const PersonalRule> personal_rules, const WindowsInstallRoots& roots,
@@ -220,7 +190,7 @@ ResolutionResult ResolveAppearance(
         const std::array<std::optional<std::uint32_t>, 3> contrasts{
             personal ? personal->colors.contrast_argb : std::nullopt,
             sampled ? std::optional(sample->contrast_argb) : std::nullopt,
-            ZigzagContrast(*color->color)
+            icon_yarn::ZigzagContrast(*color->color)
         };
         contrast = *std::find_if(contrasts.begin(), contrasts.end(), [](const auto& item) { return item.has_value(); });
         if (!Opaque(*contrast)) return ResolutionError::InvalidColor;

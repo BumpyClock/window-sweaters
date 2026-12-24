@@ -60,9 +60,6 @@ std::filesystem::path ImagePath() {
     if (!size || size >= std::size(text)) throw std::runtime_error("Cannot locate host image");
     return std::filesystem::weakly_canonical(text);
 }
-bool IsTestExecutable(std::filesystem::path const& image) {
-    return EqualPath(image.filename(), test_executable);
-}
 bool OwnedBy(HANDLE handle, std::wstring const& sid) {
     PSID owner = nullptr;
     PSECURITY_DESCRIPTOR descriptor = nullptr;
@@ -164,7 +161,7 @@ HostStatus ConfigurationHost::Start() noexcept {
     try {
         auto const& options = impl_->options;
         auto image = ImagePath();
-        auto test_exe = IsTestExecutable(image);
+        auto test_exe = EqualPath(image.filename(), test_executable);
         if ((!options.test_mode && (!options.storage_directory.empty() ||
              !options.endpoint_suffix.empty() || !options.test_settings_path.empty())) ||
             (options.test_mode && (!LocalAbsolutePath(options.storage_directory) ||

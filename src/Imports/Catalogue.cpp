@@ -208,8 +208,6 @@ Result<ImportCatalogue> BuildCandidate(const ImportCatalogue& committed, const E
 }
 Result<StoredCatalogue> StoreCatalogue(const ImportCatalogue& catalogue) {
     return detail::CheckedAllocation<StoredCatalogue>([&]() -> Result<StoredCatalogue> {
-        const auto validation = Validate(catalogue);
-        if (const auto* error = std::get_if<Error>(&validation)) return *error;
         StoredCatalogue stored{catalogue.PersonalRules(), {}, catalogue.RevisionHighWater()};
         for (const auto& chart : catalogue.Charts())
             stored.charts.push_back({chart.Id(), chart.Name(), chart.Revision(), chart.SourceMaterial(),

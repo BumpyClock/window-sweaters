@@ -18,7 +18,6 @@ std::span<const std::uint32_t> BasketColors(Basket basket) noexcept;
 // The input is AppIdentity::Key(), never a title, basename, HWND or PID.
 std::uint32_t StableHash(std::wstring_view persistent_key) noexcept;
 std::uint32_t FallbackColor(std::wstring_view persistent_key, Basket basket = Basket::Wool) noexcept;
-std::uint32_t ZigzagContrast(std::uint32_t base_argb) noexcept;
 
 struct PlainPattern { bool operator==(const PlainPattern&) const = default; };
 struct ZigzagPattern { bool operator==(const ZigzagPattern&) const = default; };

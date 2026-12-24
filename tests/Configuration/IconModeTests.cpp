@@ -3,6 +3,7 @@
 #include "..\..\src\Settings\Session.h"
 #include "..\..\src\Settings\Preview.h"
 #include "..\..\src\Integration\IconAppearance.h"
+#include "TestSupport.h"
 #include <condition_variable>
 #include <fstream>
 #include <mutex>
@@ -15,20 +16,8 @@ void Check(bool condition, const char* message) {
     ++checks;
     if (!condition) throw std::runtime_error(message);
 }
-std::vector<char> Bytes(const std::filesystem::path& path) {
-    std::ifstream input(path, std::ios::binary);
-    return {std::istreambuf_iterator<char>(input), {}};
-}
-void Put(std::vector<char>& bytes, std::size_t offset, std::uint64_t value, unsigned count = 4) {
-    for (unsigned i=0; i<count; ++i) bytes[offset+i]=static_cast<char>((value>>(8*i))&255);
-}
 void WriteRecord(const std::filesystem::path& path, std::vector<char> bytes) {
-    std::uint32_t crc=0xffffffffu;
-    for (std::size_t i=0; i<bytes.size()-4; ++i) {
-        crc^=static_cast<unsigned char>(bytes[i]);
-        for (unsigned j=0; j<8; ++j) crc=(crc>>1)^(0xedb88320u&(0u-(crc&1)));
-    }
-    Put(bytes,bytes.size()-4,static_cast<std::uint32_t>(~crc));
+    Checksum(bytes);
     std::ofstream output(path,std::ios::binary|std::ios::trunc);
     output.write(bytes.data(),static_cast<std::streamsize>(bytes.size()));
     if (!output) throw std::runtime_error("Cannot write isolated schema fixture");

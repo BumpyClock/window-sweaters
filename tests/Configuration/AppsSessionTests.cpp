@@ -1,6 +1,7 @@
 #include "..\..\src\Settings\Session.h"
 #include "..\..\src\Configuration\Pipe.h"
 #include "StallPipe.h"
+#include "TestSupport.h"
 #include <atomic>
 #include <condition_variable>
 #include <fstream>
@@ -14,9 +15,6 @@ using namespace window_sweaters::configuration;
 namespace {
 int checks{};
 void Check(bool value,char const* label) { ++checks; if (!value) throw std::runtime_error(label); }
-std::filesystem::path Self() {
-    wchar_t text[32768]{}; GetModuleFileNameW(nullptr,text,32768); return text;
-}
 struct Views {
     std::mutex mutex;
     std::condition_variable changed;

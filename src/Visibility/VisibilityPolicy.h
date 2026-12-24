@@ -87,7 +87,6 @@ struct ProbeToken {
 };
 
 enum class OverlayAssociation { Matching, CurrentDesktopVerified, Missing, Mismatched, RecreateRequired, Uncertain };
-enum class OverlayDesktopCapability { NotQueried, Available, Unsupported };
 
 struct WindowSnapshot {
     DesktopId desktop;
@@ -98,8 +97,6 @@ struct WindowSnapshot {
     bool maximized{};
     bool fullscreen{};
     OverlayAssociation overlay{OverlayAssociation::Uncertain};
-    std::optional<DesktopId> overlayDesktop;
-    OverlayDesktopCapability overlayDesktopCapability{OverlayDesktopCapability::NotQueried};
 };
 
 struct Observation {

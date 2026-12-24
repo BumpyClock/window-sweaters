@@ -46,9 +46,6 @@ private:
 
 class Overlay final {
 public:
-    static constexpr int BorderWidthPixels = 12;
-    static constexpr COLORREF BorderColor = RGB(64, 190, 220);
-
     Overlay() = default;
     ~Overlay() { Destroy(); }
     Overlay(const Overlay&) = delete;

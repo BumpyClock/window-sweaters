@@ -63,6 +63,11 @@ std::optional<Fallback> Interrupted(std::stop_token stop,
     return std::nullopt;
 }
 
+bool SameText(std::wstring_view a, std::wstring_view b) noexcept {
+    return CompareStringOrdinal(a.data(), static_cast<int>(a.size()), b.data(),
+                                static_cast<int>(b.size()), TRUE) == CSTR_EQUAL;
+}
+
 bool LocalPath(std::wstring_view path) noexcept {
     if (path.size() < 4 || path.size() > 4096 || path[1] != L':' || path[2] != L'\\' ||
         !((path[0] >= L'A' && path[0] <= L'Z') || (path[0] >= L'a' && path[0] <= L'z')))
@@ -76,18 +81,11 @@ bool LocalPath(std::wstring_view path) noexcept {
         if (component.empty() || component == L"." || component == L".." ||
             component.back() == L'.' || component.back() == L' ') return false;
         const auto base = component.substr(0, component.find(L'.'));
-        const auto matches = [&](std::wstring_view reserved) {
-            return CompareStringOrdinal(base.data(), static_cast<int>(base.size()),
-                                        reserved.data(), static_cast<int>(reserved.size()), TRUE) ==
-                   CSTR_EQUAL;
-        };
-        if (matches(L"CON") || matches(L"PRN") || matches(L"AUX") || matches(L"NUL") ||
-            matches(L"CLOCK$")) return false;
+        if (SameText(base, L"CON") || SameText(base, L"PRN") || SameText(base, L"AUX") ||
+            SameText(base, L"NUL") || SameText(base, L"CLOCK$")) return false;
         if (base.size() == 4 && base[3] >= L'1' && base[3] <= L'9') {
             const auto prefix = base.substr(0, 3);
-            if (CompareStringOrdinal(prefix.data(), 3, L"COM", 3, TRUE) == CSTR_EQUAL ||
-                CompareStringOrdinal(prefix.data(), 3, L"LPT", 3, TRUE) == CSTR_EQUAL)
-                return false;
+            if (SameText(prefix, L"COM") || SameText(prefix, L"LPT")) return false;
         }
         if (end == std::wstring::npos) break;
         start = end + 1;
@@ -397,11 +395,6 @@ PixelResult PixelsFromPng(std::span<const std::uint8_t> bytes) {
 std::wstring Parent(std::wstring_view path) {
     const auto slash = path.rfind(L'\\');
     return std::wstring(path.substr(0, slash == std::wstring_view::npos || slash < 3 ? 0 : slash));
-}
-
-bool SameText(std::wstring_view a, std::wstring_view b) noexcept {
-    return CompareStringOrdinal(a.data(), static_cast<int>(a.size()), b.data(),
-                                static_cast<int>(b.size()), TRUE) == CSTR_EQUAL;
 }
 
 std::wstring Widen(std::string_view text) {

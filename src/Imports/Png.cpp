@@ -6,18 +6,13 @@
 #include <wincodec.h>
 #include <wrl/client.h>
 #include <algorithm>
-#include <limits>
 #include <set>
 
 namespace window_sweaters::imports {
 namespace {
 using Microsoft::WRL::ComPtr;
+using detail::BigEndian;
 
-std::uint32_t BigEndian(std::span<const std::uint8_t> bytes) {
-    return (static_cast<std::uint32_t>(bytes[0]) << 24) |
-        (static_cast<std::uint32_t>(bytes[1]) << 16) |
-        (static_cast<std::uint32_t>(bytes[2]) << 8) | bytes[3];
-}
 std::uint32_t Crc32(std::span<const std::uint8_t> bytes) {
     std::uint32_t crc = 0xffffffffu;
     for (const auto byte : bytes) {
@@ -303,9 +298,6 @@ Result<DecodedChart> DecodePng(std::span<const std::uint8_t> encoded) {
             dimensions.depth, dimensions.color_type, dimensions.interlaced);
         if (const auto* error = std::get_if<Error>(&deflate)) return *error;
         const auto count = static_cast<std::uint64_t>(dimensions.width) * dimensions.height;
-        if (count > maximum_chart_axis * maximum_chart_axis ||
-            count * 4 > (std::numeric_limits<UINT>::max)())
-            return Error{ErrorCode::Dimensions, "Decoded PNG allocation would overflow"};
         Apartment apartment;
         if (FAILED(apartment.result) && apartment.result != RPC_E_CHANGED_MODE)
             return DecodeError(apartment.result, "COM apartment initialization failed");
@@ -486,14 +478,12 @@ Result<LocalBytes> ReadLocalFile(std::wstring_view path, std::size_t maximum, bo
 }
 }
 Result<FileImport> ImportPngFile(std::wstring_view path) {
-    return detail::CheckedAllocation<FileImport>([&]() -> Result<FileImport> {
-        auto read=ReadLocalFile(path,maximum_png_bytes);
-        if (auto error=std::get_if<Error>(&read)) return *error;
-        auto& local=std::get<LocalBytes>(read);
-        auto decoded=DecodePng(local.bytes);
-        if (auto error=std::get_if<Error>(&decoded)) return *error;
-        return FileImport{std::get<DecodedChart>(std::move(decoded)),local.identity};
-    });
+    auto read=ReadLocalFile(path,maximum_png_bytes);
+    if (auto error=std::get_if<Error>(&read)) return *error;
+    auto& local=std::get<LocalBytes>(read);
+    auto decoded=DecodePng(local.bytes);
+    if (auto error=std::get_if<Error>(&decoded)) return *error;
+    return FileImport{std::get<DecodedChart>(std::move(decoded)),local.identity};
 }
 Result<std::string> ImportRulesFile(std::wstring_view path) {
     return detail::CheckedAllocation<std::string>([&]() -> Result<std::string> {

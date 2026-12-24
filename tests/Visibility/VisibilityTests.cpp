@@ -712,9 +712,7 @@ void CurrentDesktopToolOverlayWithoutGuid() {
     visibility.ApplyPolicy(snapshot);
     auto token = visibility.BeginProbe(snapshot);
     auto observed = native.Observe(token, overlay.window);
-    Check(observed.window && observed.window->overlay == OverlayAssociation::CurrentDesktopVerified
-          && !observed.window->overlayDesktop
-          && observed.window->overlayDesktopCapability == OverlayDesktopCapability::NotQueried,
+    Check(observed.window && observed.window->overlay == OverlayAssociation::CurrentDesktopVerified,
           "Current membership verified explicitly without invented overlay GUID");
     Check(manager.desktopQueriesByWindow[overlay.window] == 0, "Current tool overlay GUID never queried");
     Check(visibility.Reconcile(snapshot, observed).show, "Current tool pair renders despite missing AppView GUID");
@@ -725,9 +723,7 @@ void CurrentDesktopToolOverlayWithoutGuid() {
     manager.currentByWindow[overlay.window] = FALSE;
     token = visibility.BeginProbe(snapshot);
     observed = native.Observe(token, overlay.window);
-    Check(observed.window && observed.window->overlay == OverlayAssociation::RecreateRequired
-          && !observed.window->overlayDesktop
-          && observed.window->overlayDesktopCapability == OverlayDesktopCapability::Unsupported,
+    Check(observed.window && observed.window->overlay == OverlayAssociation::RecreateRequired,
           "Off-current tool without GUID requires own recreation, not fabricated matching");
     const auto transition = visibility.Reconcile(snapshot, observed);
     Check(transition.hide && transition.recreate && !transition.show && !transition.associate,
