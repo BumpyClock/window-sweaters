@@ -31,13 +31,16 @@ inline ChartMutation ClassifyChartMutation(contracts::ImportMutation const& muta
     return ChartMutation::none;
 }
 struct ChartActionState { bool use_chart,manage_chart,clear_chart; };
-inline ChartActionState ChartActions(bool editable,bool chosen_known,bool chosen_is_active,bool manual_chart_active) noexcept {
-    return {editable && chosen_known && !chosen_is_active,editable && chosen_known,editable && manual_chart_active};
+struct ChartSelectionState { bool editable,chosen_known,chosen_is_active,manual_chart_active; };
+inline ChartActionState ChartActions(ChartSelectionState const& state) noexcept {
+    return {state.editable && state.chosen_known && !state.chosen_is_active,state.editable && state.chosen_known,
+        state.editable && state.manual_chart_active};
 }
+enum class ChartSettle { saved, superseded, failed };
 inline std::string ChartToHighlight(ChartMutation kind,std::string const& added_name,std::string const& replaced_id,
     std::span<contracts::ChartMetadata const> before,std::span<contracts::ChartMetadata const> after,
-    bool user_chose_since_queued,bool saved) {
-    if (!saved || user_chose_since_queued) return {};
+    ChartSettle settle) {
+    if (settle!=ChartSettle::saved) return {};
     if (kind==ChartMutation::replace)
         return std::ranges::any_of(after,[&](auto const& chart) { return chart.id==replaced_id; })?replaced_id:std::string{};
     if (kind!=ChartMutation::add) return {};

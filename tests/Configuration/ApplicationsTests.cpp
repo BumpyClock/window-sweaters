@@ -337,16 +337,17 @@ void PresentationContracts() {
     }
     {
         using Kind=settings::ChartMutation;
-        auto actions=settings::ChartActions(true,false,false,false);
+        using Settle=settings::ChartSettle;
+        auto actions=settings::ChartActions({.editable=true,.chosen_known=false,.chosen_is_active=false,.manual_chart_active=false});
         Check(!actions.use_chart && !actions.manage_chart && !actions.clear_chart,
             "Placeholder choice cannot queue Use selected chart, replace or remove");
-        actions=settings::ChartActions(true,true,false,false);
+        actions=settings::ChartActions({.editable=true,.chosen_known=true,.chosen_is_active=false,.manual_chart_active=false});
         Check(actions.use_chart && actions.manage_chart && !actions.clear_chart,
             "A known chosen chart enables Use selected chart without exposing Clear imported chart");
-        actions=settings::ChartActions(true,true,true,true);
+        actions=settings::ChartActions({.editable=true,.chosen_known=true,.chosen_is_active=true,.manual_chart_active=true});
         Check(!actions.use_chart && actions.clear_chart,
             "An already active chart needs no Use selected chart and keeps explicit Clear imported chart");
-        actions=settings::ChartActions(false,true,false,true);
+        actions=settings::ChartActions({.editable=false,.chosen_known=true,.chosen_is_active=false,.manual_chart_active=true});
         Check(!actions.use_chart && !actions.manage_chart && !actions.clear_chart,
             "Pending or unauthoritative state disables every chart action");
         auto chart=[](char const* id,char const* name) { return contracts::ChartMetadata{id,name,"h",1,2,2}; };
@@ -357,18 +358,18 @@ void PresentationContracts() {
             settings::ClassifyChartMutation(contracts::RemovePng{})==Kind::remove &&
             settings::ClassifyChartMutation(contracts::SetRulesText{})==Kind::none,
             "Empty SelectPng is the explicit clear action and no other mutation is a chart selection");
-        Check(settings::ChartToHighlight(Kind::add,"personal-cu","",before,after,false,true)=="new",
+        Check(settings::ChartToHighlight(Kind::add,"personal-cu","",before,after,Settle::saved)=="new",
             "Acknowledged AddPng highlights the added asset by its exact ack identity");
-        Check(settings::ChartToHighlight(Kind::add,"renamed","",before,after,false,true)=="new",
+        Check(settings::ChartToHighlight(Kind::add,"renamed","",before,after,Settle::saved)=="new",
             "A single newly acknowledged asset is highlighted even if the host normalized its name");
-        Check(settings::ChartToHighlight(Kind::add,"personal-cu","",before,after,true,true).empty(),
+        Check(settings::ChartToHighlight(Kind::add,"personal-cu","",before,after,Settle::superseded).empty(),
             "A newer user combo choice is never replaced by the add highlight");
-        Check(settings::ChartToHighlight(Kind::add,"personal-cu","",before,after,false,false).empty() &&
-            settings::ChartToHighlight(Kind::select,"","new",before,after,false,true).empty() &&
-            settings::ChartToHighlight(Kind::clear,"","",before,after,false,true).empty(),
+        Check(settings::ChartToHighlight(Kind::add,"personal-cu","",before,after,Settle::failed).empty() &&
+            settings::ChartToHighlight(Kind::select,"","new",before,after,Settle::saved).empty() &&
+            settings::ChartToHighlight(Kind::clear,"","",before,after,Settle::saved).empty(),
             "Highlight never follows a rejected add or an explicit select or clear");
-        Check(settings::ChartToHighlight(Kind::replace,"","old",before,after,false,true)=="old" &&
-            settings::ChartToHighlight(Kind::replace,"","gone",before,after,false,true).empty(),
+        Check(settings::ChartToHighlight(Kind::replace,"","old",before,after,Settle::saved)=="old" &&
+            settings::ChartToHighlight(Kind::replace,"","gone",before,after,Settle::saved).empty(),
             "Acknowledged ReplacePng highlights only an asset still present");
     }
     rows={rowA}; edits=settings::ReconcileApplicationItems(keys,rows);

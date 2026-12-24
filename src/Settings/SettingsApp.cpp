@@ -632,7 +632,8 @@ struct SettingsApp : ApplicationT<SettingsApp,Markup::IXamlMetadataProvider> {
         auto const* chosen_chart=chosen.empty()?nullptr:ChartById(chosen);
         std::string active=rendered_imports_?rendered_imports_->selected_id:std::string{};
         auto const* active_chart=active.empty()?nullptr:ChartById(active);
-        auto actions=settings::ChartActions(imports_enabled_,chosen_chart!=nullptr,chosen==active,!active.empty());
+        auto actions=settings::ChartActions({.editable=imports_enabled_,.chosen_known=chosen_chart!=nullptr,
+            .chosen_is_active=chosen==active,.manual_chart_active=!active.empty()});
         chart_select_.IsEnabled(actions.use_chart);
         chart_replace_.IsEnabled(actions.manage_chart);
         chart_remove_.IsEnabled(actions.manage_chart);
@@ -775,7 +776,7 @@ struct SettingsApp : ApplicationT<SettingsApp,Markup::IXamlMetadataProvider> {
             if (saved && pending.kind!=settings::ChartMutation::none) {
                 auto const& after=state.configuration.imports;
                 highlight=settings::ChartToHighlight(pending.kind,pending.name,pending.id,pending.before,after.charts,
-                    chart_choice_revision_!=pending.choice_revision,saved);
+                    chart_choice_revision_!=pending.choice_revision?settings::ChartSettle::superseded:settings::ChartSettle::saved);
                 import_result_=ChartResult(pending,after,highlight,DesignName(state.configuration));
                 import_result_revision_=state.configuration.revision;
             }
