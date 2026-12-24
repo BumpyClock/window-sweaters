@@ -2595,8 +2595,7 @@ void Host::RunConsumerContracts() {
         require(complete(), "Actual consumer completes current appearance within deadline");
     };
     auto prepared = [&] {
-        for (const auto& [handle, entry] : host.entries_) {
-            (void)handle;
+        for (const auto& entry : host.entries_ | std::views::values) {
             if (!entry->render.prepared || entry->render.pending || entry->render.retry ||
                 entry->render.failed || entry->render.prepared->configRevision != host.renderRevision_ ||
                 entry->render.prepared->deviceGeneration != host.recovery_.Generation())
@@ -2626,8 +2625,7 @@ void Host::RunConsumerContracts() {
         snapshot.paused = paused;
         snapshot.border_width_dip = width;
         host.ApplyConfiguration(snapshot);
-        for (const auto& [handle, window] : windows) {
-            (void)handle;
+        for (const auto& window : windows | std::views::values) {
             const auto actions = contract.model.Observe(window, Dirty::Appearance, GetTickCount64());
             require(actions.size() == 1 && actions[0].kind == ActionKind::Move &&
                 actions[0].rebuildAppearance, "Stationary shown tracker emits only rebuilding Move");

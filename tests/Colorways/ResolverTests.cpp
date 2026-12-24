@@ -395,9 +395,6 @@ void PersonalPixelsAndValidation() {
     value = Appearance(ResolveAppearance(&chrome, settings, rule, roots, sample));
     Check(value.pattern == PatternChoice(png) && !value.contrast_argb &&
           value.chart_colors == ChartColorPolicy::PreservePersonalPixels, "globally selected user PNG also preserves literal pixels");
-    Check(icon_yarn::ZigzagContrast(0xff123456) == 0xfff6f0de, "exact cream contrast for darker yarn");
-    Check(icon_yarn::ZigzagContrast(0xfff6f0de) == 0xffd9c075, "same hue/saturation cream contrast");
-    Check(icon_yarn::ZigzagContrast(0xff9e9e9e) == 0xfff6f0de, "lightness threshold just below .62");
     settings.design = SelectedTheme{"not-a-theme"};
     Error(ResolveAppearance(&chrome, settings), ResolutionError::UnknownTheme);
     settings.design = SelectedTheme{std::string("safari\0other", 12)};

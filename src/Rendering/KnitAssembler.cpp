@@ -51,14 +51,14 @@ void KnitAssembler::EvictTile() noexcept {
 
 ComPtr<ID2D1BitmapBrush> KnitAssembler::Brush(int role, const knitting::Tile& tile, bool heights, float px, float py,
     float repeatWidth, std::array<std::shared_ptr<CachedTile>, 3>& pinned, ResourceLedger::Lease* upload) {
-    const auto matches = [&](const CachedTile& tileEntry) {
-        return tileEntry.serial == tile.serial && tileEntry.heights == heights;
-    };
-    auto cached = std::find_if(tiles_.begin(), tiles_.end(), [&](const auto& tileEntry) { return matches(*tileEntry); });
+    auto cached = std::find_if(tiles_.begin(), tiles_.end(),
+        [&](const auto& entry) { return entry->serial == tile.serial && entry->heights == heights; });
     std::shared_ptr<CachedTile> entry;
-    if (upload) entry = upload->FindCache<CachedTile>(this, ResourceLedger::Lease::CacheKind::Tile, matches);
-    const auto active = std::find_if(pinned.begin(), pinned.end(),
-        [&](const auto& tileEntry) { return tileEntry && matches(*tileEntry); });
+    if (upload) entry = upload->FindCache<CachedTile>(this, ResourceLedger::Lease::CacheKind::Tile,
+        [&](const CachedTile& tileEntry) { return tileEntry.serial == tile.serial && tileEntry.heights == heights; });
+    const auto active = std::find_if(pinned.begin(), pinned.end(), [&](const auto& tileEntry) {
+        return tileEntry && tileEntry->serial == tile.serial && tileEntry->heights == heights;
+    });
     if (entry) ++hits_;
     else if (cached != tiles_.end()) { entry = *cached; ++hits_; }
     else if (active != pinned.end()) { entry = *active; ++hits_; }

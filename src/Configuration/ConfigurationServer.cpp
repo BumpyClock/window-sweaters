@@ -327,10 +327,12 @@ struct ConfigurationServer::Impl {
                                    WaitForSingleObject(stop.get(),0)!=WAIT_OBJECT_0) {}
                             auto result=future.wait_for(std::chrono::milliseconds(0))==std::future_status::ready?
                                 future.get():MutationResult{Status::shutting_down,SnapshotResult().configuration};
-                            response=request; response.operation=Operation::response; response.status=result.status;
-                            response.response_to=request.operation; response.server=server;
-                            response.configuration=result.configuration; response.error=result.error;
-                            response.import_failure=result.import_failure;
+                            response.operation=Operation::response; response.status=result.status;
+                            response.response_to=request.operation;
+                            response.request_id=request.request_id; response.client=request.client; response.server=server;
+                            response.client_lease=request.client_lease; response.configuration=result.configuration;
+                            response.error=result.error;
+                            response.import_edit=request.import_edit; response.import_failure=result.import_failure;
                         }
                         bytes=Encode(response);
                         if (Transfer(pipe.get(),bytes.data(),static_cast<DWORD>(bytes.size()),true,stop.get())) {

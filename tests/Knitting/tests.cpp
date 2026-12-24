@@ -1329,6 +1329,13 @@ int wmain(int argc, wchar_t** argv) {
     try {
         snapshot = std::make_unique<GpuSnapshot>(D3D_DRIVER_TYPE_WARP);
         std::filesystem::path root = argc > 1 ? argv[1] : L"tests\\Knitting";
+        if (argc > 2 && std::wstring(argv[2]) == L"--stitch-light") {
+            StitchLightConsistency();
+            std::cout << "PASS " << checks << " stitch light checks\n";
+            snapshot.reset();
+            CoUninitialize();
+            return 0;
+        }
         PortableMath();
         CacheAndInvalidInputs();
         DpiTileReuse();
