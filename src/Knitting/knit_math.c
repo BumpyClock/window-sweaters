@@ -122,11 +122,11 @@ int ws_knit_emit_stockinette(const ws_knit_gauge* g, const ws_knit_layout* l,
 }
 
 int ws_knit_emit_plain(const ws_knit_gauge* g, const ws_knit_layout* l,
-                      int stitch, ws_knit_path_writer w) {
-    if (!valid_path(g, l, w) || stitch < 0 || stitch > 2) return 0;
-    if (!stitch) return ws_knit_emit_stockinette(g, l, 0, w);
+                      ws_knit_stitch stitch, ws_knit_path_writer w) {
+    if (!valid_path(g, l, w) || stitch < 0 || stitch >= ws_knit_stitch_count) return 0;
+    if (stitch == ws_knit_stitch_stockinette) return ws_knit_emit_stockinette(g, l, 0, w);
     float sw = l->stitch_width, sh = l->stitch_height;
-    if (stitch == 1) {
+    if (stitch == ws_knit_stitch_rib) {
         float h = (l->rows + 4) * l->row_step;
         for (int i = -2; i <= l->columns + 1; ++i) {
             float x = i * sw + sw * 0.5f;
