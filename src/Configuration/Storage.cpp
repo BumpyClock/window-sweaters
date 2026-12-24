@@ -165,7 +165,6 @@ LoadedConfiguration Storage::Load() const noexcept {
             Get(bytes,expected_size-4,4)!=Crc(std::span(bytes).first(expected_size-4))) {
             result.state=StorageState::corrupt; return result;
         }
-        // Migration is in memory only; the original file survives until a validated save.
         result.configuration.schema=contracts::configuration_schema;
         result.configuration.revision=Get(bytes,8,8);
         result.configuration.paused=Get(bytes,16,4)==1;

@@ -97,6 +97,9 @@ void Sampling() {
     Require(Palette(SamplePalette(Draw(Stripes), "exe:C:\\\xc3\x89LAN\\STRIPES.EXE")) ==
             SampledPalette{0xffbfac62u, 0xff4c4c4cu, 0xff773a41u, "bbbbbbbbbbbbaaaaaaaaaaaa............", 0xe38465f3u},
             "UTF-8 identity bytes seed the stripes icon");
+    Require(ZigzagContrast(0xff123456u) == 0xfff6f0deu, "exact cream contrast for darker yarn");
+    Require(ZigzagContrast(0xfff6f0deu) == 0xffd9c075u, "same hue/saturation cream contrast");
+    Require(ZigzagContrast(0xff9e9e9eu) == 0xfff6f0deu, "lightness threshold just below .62");
     Require(ZigzagContrast(0xff9d9d9du) == 0xfff6f0deu, "Zigzag below .62");
     Require(ZigzagContrast(0xff9f9f9fu) == 0xff5c5c5cu, "Zigzag above .62");
     Require(ZigzagContrast(0xffffffffu) == 0xffbcbcbcu, "white Zigzag contrast");

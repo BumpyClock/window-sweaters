@@ -3,6 +3,7 @@
 #include "..\..\src\Configuration\Pipe.h"
 #include "..\..\src\Settings\Session.h"
 #include "..\..\src\Settings\AppsPresentation.h"
+#include "TestSupport.h"
 #include <atomic>
 #include <algorithm>
 #include <bit>
@@ -17,22 +18,8 @@ using namespace window_sweaters::configuration;
 namespace {
 int checks{};
 void Check(bool value,char const* label) { ++checks; if (!value) throw std::runtime_error(label); }
-std::filesystem::path Self() {
-    wchar_t path[32768]{}; GetModuleFileNameW(nullptr,path,32768); return path;
-}
-std::vector<char> Bytes(std::filesystem::path const& path) {
-    std::ifstream input(path,std::ios::binary); return {std::istreambuf_iterator<char>(input),{}};
-}
-void Put(std::vector<char>& bytes,std::size_t at,std::uint64_t value,std::size_t count=4) {
-    for (std::size_t i=0;i<count;++i) bytes[at+i]=static_cast<char>((value>>(8*i))&255);
-}
 void Write(std::filesystem::path const& path,std::vector<char> bytes) {
-    std::uint32_t crc=0xffffffff;
-    for (std::size_t i=0;i<bytes.size()-4;++i) {
-        crc^=static_cast<unsigned char>(bytes[i]);
-        for (int bit=0;bit<8;++bit) crc=(crc>>1)^(0xedb88320u&(0u-(crc&1)));
-    }
-    Put(bytes,bytes.size()-4,static_cast<std::uint32_t>(~crc));
+    Checksum(bytes);
     std::ofstream output(path,std::ios::binary|std::ios::trunc);
     output.write(bytes.data(),static_cast<std::streamsize>(bytes.size()));
 }

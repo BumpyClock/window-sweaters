@@ -36,6 +36,14 @@ Options ParseOptions() {
     } catch (...) { LocalFree(args); throw; }
     LocalFree(args); return options;
 }
+namespace {
+struct Lease { Identity server{}; std::uint64_t client_lease=0; };
+bool InvalidAcknowledgement(Message const& result,Message const& request,Identity const& client) {
+    return result.operation!=Operation::response || result.response_to!=request.operation ||
+        result.client!=client || result.request_id!=request.request_id ||
+        (result.server!=request.server && result.status!=Status::wrong_instance) ||
+        result.client_lease!=request.client_lease;
+}
 bool StartHost(Options const& options) {
     auto host=SiblingExecutable(L"WindowSweaters.Host.exe");
     if (!std::filesystem::is_regular_file(host)) return false;
@@ -49,6 +57,7 @@ bool StartHost(Options const& options) {
                         host.parent_path().c_str(),&startup,&process)) return false;
     Handle thread(process.hThread),handle(process.hProcess); return true;
 }
+}
 struct Session::Impl {
     struct Desired { Message request; Configuration displayed; std::uint64_t edit_generation; };
     struct OwnCommit {
@@ -58,20 +67,26 @@ struct Session::Impl {
         std::uint64_t last_used;
     };
     Impl(Options value,std::function<void(ConnectionState)> callback,SessionTransport io)
-        : options(std::move(value)),publish(std::move(callback)),endpoint(EndpointName(options.endpoint_suffix)),
-          host(SiblingExecutable(L"WindowSweaters.Host.exe")),client(NewIdentity()),transport(std::move(io)) {
-        if (!transport.exchange) transport.exchange=[name=endpoint,image=host](Message const& request,HANDLE cancel) {
+        : publish(std::move(callback)),client(NewIdentity()),transport(std::move(io)) {
+        auto endpoint=EndpointName(value.endpoint_suffix);
+        auto host=SiblingExecutable(L"WindowSweaters.Host.exe");
+        if (!transport.exchange) transport.exchange=[name=std::move(endpoint),image=std::move(host)](Message const& request,HANDLE cancel) {
             return Exchange(name,image,request,cancel);
         };
-        if (!transport.start_host) transport.start_host=[launch_options=options] {return StartHost(launch_options);};
+        if (!transport.start_host) transport.start_host=[launch_options=std::move(value)] {return StartHost(launch_options);};
         own_commits.reserve(32);
+    }
+    std::uint64_t Queue(Message request,ConnectionState const& displayed,bool exclusive,std::chrono::milliseconds delay={}) {
+        std::lock_guard lock(mutex);
+        if (stop || import_busy || (exclusive && last_edit_generation>displayed.settled_edit_generation)) return 0;
+        auto generation=++last_edit_generation;
+        desired=Desired{std::move(request),displayed.configuration,generation};
+        import_busy=exclusive; due=std::chrono::steady_clock::now()+delay; wake.notify_one();
+        return generation;
     }
     Handle cancel{CreateEventW(nullptr,TRUE,FALSE,nullptr)};
     bool Stopped() const noexcept { return WaitForSingleObject(cancel.get(),0)==WAIT_OBJECT_0; }
-    Options options;
     std::function<void(ConnectionState)> publish;
-    std::wstring endpoint;
-    std::filesystem::path host;
     Identity client;
     SessionTransport transport;
     std::mutex mutex;
@@ -84,7 +99,7 @@ struct Session::Impl {
     bool import_busy=false;
     std::thread worker;
     ConnectionState view;
-    Message last_snapshot;
+    Lease last_snapshot;
     std::optional<Desired> in_flight;
     std::vector<OwnCommit> own_commits;
     std::uint64_t own_clock=0;
@@ -108,30 +123,27 @@ struct Session::Impl {
                 if (stop) return;
             }
             try {
-                bool refresh=!view.connected || !in_flight;
-                if (refresh) {
-                    Message request; request.client=client; request.request_id=++request_id;
-                    request.server=last_snapshot.server; request.client_lease=last_snapshot.client_lease;
-                    auto snapshot=transport.exchange(request,cancel.get());
-                    if (snapshot.status==Status::client_expired || snapshot.status==Status::wrong_instance) {
-                        DiscardRequests(); last_snapshot={};
-                        view.connected=false; view.status=snapshot.status;
-                        view.configuration_authoritative=false;
-                        view.configuration=snapshot.configuration; view.server_instance=snapshot.server; view.client_lease=0;
-                        view.detail=L"Connection expired. Pending changes were discarded.";
-                        Publish(); continue;
-                    }
-                    if (!EmptyIdentity(last_snapshot.server) && snapshot.server!=last_snapshot.server) DiscardRequests();
-                    last_snapshot=snapshot; view.connected=true; ever_connected=true;
-                    view.configuration=snapshot.configuration;
-                    view.configuration_authoritative=snapshot.status==Status::saved;
-                    view.server_instance=snapshot.server; view.client_lease=snapshot.client_lease;
-                    if (view.status==Status::disconnected || view.status==Status::wrong_instance ||
-                        view.status==Status::client_expired || snapshot.status!=Status::saved) {
-                        view.status=snapshot.status; view.error=snapshot.error;
-                    }
-                    view.detail=L"Connected";
+                Message request; request.client=client; request.request_id=++request_id;
+                request.server=last_snapshot.server; request.client_lease=last_snapshot.client_lease;
+                auto snapshot=transport.exchange(request,cancel.get());
+                if (snapshot.status==Status::client_expired || snapshot.status==Status::wrong_instance) {
+                    DiscardRequests(); last_snapshot={};
+                    view.connected=false; view.status=snapshot.status;
+                    view.configuration_authoritative=false;
+                    view.configuration=snapshot.configuration; view.server_instance=snapshot.server; view.client_lease=0;
+                    view.detail=L"Connection expired. Pending changes were discarded.";
+                    Publish(); continue;
                 }
+                if (!EmptyIdentity(last_snapshot.server) && snapshot.server!=last_snapshot.server) DiscardRequests();
+                last_snapshot={snapshot.server,snapshot.client_lease}; view.connected=true; ever_connected=true;
+                view.configuration=snapshot.configuration;
+                view.configuration_authoritative=snapshot.status==Status::saved;
+                view.server_instance=snapshot.server; view.client_lease=snapshot.client_lease;
+                if (view.status==Status::disconnected || view.status==Status::wrong_instance ||
+                    view.status==Status::client_expired || snapshot.status!=Status::saved) {
+                    view.status=snapshot.status; view.error=snapshot.error;
+                }
+                view.detail=L"Connected";
                 if (!in_flight) {
                     std::lock_guard lock(mutex);
                     if (desired && std::chrono::steady_clock::now()>=due) {
@@ -156,17 +168,10 @@ struct Session::Impl {
                     if (Stopped()) return;
                     view.pending=true; view.detail=L"Saving…"; Publish();
                     auto result=transport.exchange(in_flight->request,cancel.get());
-                    if (result.operation!=Operation::response || result.response_to!=in_flight->request.operation ||
-                        result.client!=client || result.request_id!=in_flight->request.request_id ||
-                        (result.server!=in_flight->request.server && result.status!=Status::wrong_instance) ||
-                        result.client_lease!=in_flight->request.client_lease)
+                    if (InvalidAcknowledgement(result,in_flight->request,client))
                         throw std::runtime_error("Invalid mutation acknowledgement");
                     if (in_flight->request.operation==Operation::imports &&
-                        (result.operation!=Operation::response || result.response_to!=Operation::imports ||
-                            result.import_edit!=in_flight->request.import_edit || result.client!=client ||
-                            result.request_id!=in_flight->request.request_id ||
-                            (result.server!=in_flight->request.server && result.status!=Status::wrong_instance) ||
-                            result.client_lease!=in_flight->request.client_lease))
+                        result.import_edit!=in_flight->request.import_edit)
                         throw std::runtime_error("Invalid import acknowledgement");
                     auto acknowledged=in_flight->request.operation==Operation::reset
                         ? Configuration{} : in_flight->request.configuration;
@@ -201,9 +206,7 @@ struct Session::Impl {
                             throw std::runtime_error("Import acknowledgement changed unrelated settings");
                         acknowledged=result.configuration;
                     }
-                    if (result.status==Status::saved && result.server==in_flight->request.server &&
-                        result.client_lease==in_flight->request.client_lease &&
-                        in_flight->request.configuration.revision!=UINT64_MAX &&
+                    if (result.status==Status::saved && in_flight->request.configuration.revision!=UINT64_MAX &&
                         result.configuration==acknowledged) {
                         for (auto& commit:own_commits) {
                             if (commit.server==result.server && commit.lease==result.client_lease &&
@@ -224,7 +227,7 @@ struct Session::Impl {
                     view.import_failure=result.import_failure;
                     view.settled_edit_generation=std::max(view.settled_edit_generation,in_flight->edit_generation);
                     if (result.server!=last_snapshot.server || result.configuration.revision>=view.configuration.revision) {
-                        view.configuration=result.configuration; last_snapshot=result;
+                        view.configuration=result.configuration; last_snapshot={result.server,result.client_lease};
                         view.server_instance=result.server; view.client_lease=result.client_lease;
                         view.configuration_authoritative=result.status==Status::saved || result.status==Status::conflict ||
                             (result.status==Status::storage_error && view.configuration_authoritative);
@@ -286,13 +289,7 @@ std::uint64_t Session::Change(ConnectionState const& displayed,Configuration con
         EmptyIdentity(displayed.server_instance)) return 0;
     request.operation=Operation::mutate; request.client=impl_->client;
     request.server=displayed.server_instance; request.client_lease=displayed.client_lease;
-    std::lock_guard lock(impl_->mutex);
-    if (impl_->stop || impl_->import_busy) return 0;
-    auto generation=++impl_->last_edit_generation;
-    impl_->desired=Impl::Desired{request,displayed.configuration,generation};
-    impl_->due=std::chrono::steady_clock::now()+std::chrono::milliseconds(150);
-    impl_->wake.notify_one();
-    return generation;
+    return impl_->Queue(std::move(request),displayed,false,std::chrono::milliseconds(150));
 }
 std::uint64_t Session::Import(ConnectionState const& displayed,ImportMutation mutation) {
     if (!displayed.connected || !displayed.configuration_authoritative || !displayed.client_lease ||
@@ -301,12 +298,7 @@ std::uint64_t Session::Import(ConnectionState const& displayed,ImportMutation mu
     request.client=impl_->client; request.server=displayed.server_instance; request.client_lease=displayed.client_lease;
     request.import_edit=std::move(mutation);
     try { (void)Encode(request); } catch (std::exception const&) { return 0; }
-    std::lock_guard lock(impl_->mutex);
-    if (impl_->stop || impl_->import_busy || impl_->last_edit_generation>displayed.settled_edit_generation) return 0;
-    auto generation=++impl_->last_edit_generation;
-    impl_->desired=Impl::Desired{std::move(request),displayed.configuration,generation};
-    impl_->import_busy=true; impl_->due=std::chrono::steady_clock::now(); impl_->wake.notify_one();
-    return generation;
+    return impl_->Queue(std::move(request),displayed,true);
 }
 std::uint64_t Session::ChangeStartup(ConnectionState const& displayed,startup::DesiredPreference desired) {
     if (!displayed.connected || !displayed.configuration_authoritative || !displayed.client_lease ||
@@ -315,24 +307,14 @@ std::uint64_t Session::ChangeStartup(ConnectionState const& displayed,startup::D
     request.configuration.startup_desired=desired;
     if (!Valid(request.configuration)) return 0;
     request.client=impl_->client; request.server=displayed.server_instance; request.client_lease=displayed.client_lease;
-    std::lock_guard lock(impl_->mutex);
-    if (impl_->stop || impl_->import_busy || impl_->last_edit_generation>displayed.settled_edit_generation) return 0;
-    auto generation=++impl_->last_edit_generation;
-    impl_->desired=Impl::Desired{std::move(request),displayed.configuration,generation};
-    impl_->import_busy=true; impl_->due=std::chrono::steady_clock::now(); impl_->wake.notify_one();
-    return generation;
+    return impl_->Queue(std::move(request),displayed,true);
 }
 std::uint64_t Session::Reset(ConnectionState const& displayed) {
     if (!displayed.connected || displayed.client_lease==0 || EmptyIdentity(displayed.server_instance)) return 0;
     Message request; request.operation=Operation::reset; request.client=impl_->client;
     request.server=displayed.server_instance; request.client_lease=displayed.client_lease;
     request.configuration=displayed.configuration;
-    std::lock_guard lock(impl_->mutex);
-    if (impl_->stop || impl_->import_busy) return 0;
-    auto generation=++impl_->last_edit_generation;
-    impl_->desired=Impl::Desired{request,displayed.configuration,generation};
-    impl_->due=std::chrono::steady_clock::now(); impl_->wake.notify_one();
-    return generation;
+    return impl_->Queue(std::move(request),displayed,false);
 }
 void Session::RequestStop() noexcept {
     { std::lock_guard lock(impl_->mutex); impl_->stop=true; impl_->wake.notify_one(); }
@@ -360,7 +342,7 @@ startup::Submission StartupPreferences::Request(ConnectionState const& displayed
 std::optional<StartupPreferences::Update> StartupPreferences::Poll() {
     auto completion=controller_->TakeCompletion();
     if (!completion) return {};
-    Update update{*completion,desired_,0};
+    Update update{*completion};
     if (completion->command!=startup::Command::Read && pending_ &&
         (completion->result.outcome==startup::Outcome::Applied ||
             completion->result.outcome==startup::Outcome::AlreadyEffective))
@@ -406,7 +388,7 @@ struct AppsSession::Impl {
     bool stop=false,busy=false;
     std::uint64_t request_id{},generation{};
     AppsConnectionState view;
-    Message last_snapshot;
+    Lease last_snapshot;
     std::thread worker;
     void Publish() noexcept {
         ++view.connection.publication_sequence;
@@ -428,10 +410,7 @@ struct AppsSession::Impl {
                 if (in_flight) {
                     view.connection.pending=true; view.connection.detail=L"Saving application choice…"; Publish();
                     auto result=exchange(in_flight->request,cancel.get());
-                    if (result.operation!=Operation::response || result.response_to!=Operation::eligibility ||
-                        result.client!=client || result.request_id!=in_flight->request.request_id ||
-                        (result.server!=in_flight->request.server && result.status!=Status::wrong_instance) ||
-                        result.client_lease!=in_flight->request.client_lease)
+                    if (InvalidAcknowledgement(result,in_flight->request,client))
                         throw std::runtime_error("Invalid eligibility acknowledgement");
                     if (result.status==Status::saved) {
                         auto expected=in_flight->request.configuration;
@@ -481,7 +460,7 @@ struct AppsSession::Impl {
                     view.connection.status=result.status; Publish();
                 } else {
                     if (!EmptyIdentity(last_snapshot.server) && result.server!=last_snapshot.server) Discard();
-                    last_snapshot=result; view.connection.connected=true;
+                    last_snapshot={result.server,result.client_lease}; view.connection.connected=true;
                     view.connection.server_instance=result.server; view.connection.client_lease=result.client_lease;
                     view.connection.configuration=result.configuration;
                     view.connection.configuration_authoritative=result.status==Status::saved;

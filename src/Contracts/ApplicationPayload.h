@@ -35,18 +35,6 @@ struct ApplicationsSnapshot {
     std::vector<UnavailableApplicationRow> unavailable;
     bool operator==(ApplicationsSnapshot const&) const = default;
 };
-inline bool EqualMutation(applications::EligibilityMutation const& a,applications::EligibilityMutation const& b) {
-    if (a.defaultEnabled!=b.defaultEnabled || a.clearExceptions!=b.clearExceptions || a.edits.size()!=b.edits.size()) return false;
-    for (std::size_t i=0;i<a.edits.size();++i) {
-        if (a.edits[i].index()!=b.edits[i].index()) return false;
-        if (auto set=std::get_if<applications::SetApplicationPreference>(&a.edits[i])) {
-            auto const& other=std::get<applications::SetApplicationPreference>(b.edits[i]);
-            if (set->identity!=other.identity || set->enabled!=other.enabled) return false;
-        } else if (std::get<applications::RemoveApplicationPreference>(a.edits[i]).identity!=
-                   std::get<applications::RemoveApplicationPreference>(b.edits[i]).identity) return false;
-    }
-    return true;
-}
 inline bool BoundedPreferences(applications::EligibilityPreferences const& preferences) noexcept {
     std::size_t bytes=8;
     if (preferences.Exceptions().size()>applications::EligibilityPreferences::MaximumExceptions) return false;

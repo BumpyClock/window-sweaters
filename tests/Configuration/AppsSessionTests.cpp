@@ -1,6 +1,7 @@
 #include "..\..\src\Settings\Session.h"
 #include "..\..\src\Configuration\Pipe.h"
 #include "StallPipe.h"
+#include "TestSupport.h"
 #include <atomic>
 #include <condition_variable>
 #include <fstream>
@@ -14,9 +15,6 @@ using namespace window_sweaters::configuration;
 namespace {
 int checks{};
 void Check(bool value,char const* label) { ++checks; if (!value) throw std::runtime_error(label); }
-std::filesystem::path Self() {
-    wchar_t text[32768]{}; GetModuleFileNameW(nullptr,text,32768); return text;
-}
 struct Views {
     std::mutex mutex;
     std::condition_variable changed;
@@ -255,9 +253,7 @@ void RecoveryCases(std::filesystem::path const& root,bool newer) {
     bool preserved=false;
     for (auto const& entry:std::filesystem::directory_iterator(options.storage_directory)) {
         if (entry.path().filename().wstring().find(L".preserved.")==std::wstring::npos) continue;
-        std::ifstream input(entry.path(),std::ios::binary);
-        std::vector<char> bytes{std::istreambuf_iterator<char>(input),{}};
-        if (bytes==original) preserved=true;
+        if (Bytes(entry.path())==original) preserved=true;
     }
     Check(preserved && launches==0,"Recovery retains exact corrupt/newer source bytes and neither session restarts Host");
 }

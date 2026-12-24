@@ -235,50 +235,12 @@ unchanged. Native Apps-list CU, keyboard/accessibility and live window/identity
 qualification remain separate acceptance checks; build/hidden tests do not
 substitute for that gate.
 
-### Issue #8 qualification
-
-Independent review covers application persistence, recovery, keyed controls,
-exact subcontrol focus, deferred initial presentation, and dispatcher error
-reporting. Final Debug and Release Configuration and hidden Host gates pass.
-Focused results in each configuration are:
-
-| Executed artifact / selector | Result in each configuration |
-| --- | --- |
-| `WindowSweaters.Configuration.Tests.exe --apps-only` | 335 application persistence, protocol, observation and production Apps reducer assertions |
-| `WindowSweaters.Configuration.Tests.exe --session-only` | 87 preserved appearance coalescing, own-chain, reconnect and production draft assertions |
-| `WindowSweaters.ConfigurationHost.Tests.exe` | 123 ownership/binding checks |
-| `WindowSweaters.Host.exe --integration-contract` | 469 actual Host consumer assertions plus the existing scripted and four-surface GPU-readback contracts |
-
-The apps/session selectors are subsets of the full configuration suite, not
-additional independent coverage. Host gates exercise app-only in-flight
-retirement, unrelated queued/prepared retention, missed disable/re-enable
-epochs, metadata arriving after disable/reuse, packaged helper exclusion,
-same-lifetime owner-property refresh, future apps after all-off and exact Stop
-retirements. Recovery regressions preserve corrupt/newer bytes during explicit
-reset and restore the same open Apps session without hiding conflicts or storage
-errors.
-
-Computer Use verified the actual Settings window, per-app off/on, default-off
-with an explicit enabled exception, persistence after a new PID/HWND, and no
-initial overlay or render request after All-off. Subsequent off/on changes
-retained the exact Remove saved choice focus and unchanged top-of-page
-coordinates. Native wheel input did not establish a nonzero-viewport test.
-The first-snapshot correction was checked against the actual application after
-a previous candidate failed immediately after activation; passing reducer/build
-checks alone had not established native startup safety.
-
-The isolated outputs are `out\issue8\x64\Debug` and
-`out\issue8\x64\Release`, with generated canonical `resources.pri` retained.
-No OS startup, package installation, Store publication, or production-user
-configuration was changed. See `docs\parity.md` for the native evidence and
-remaining platform qualification.
-
 App SDK 2.5.1, C++/WinRT 2.0.240405.15, and self-contained App SDK settings remain
 pinned. Release retains `NDEBUG`, `WINRT_NO_SOURCE_LOCATION`, and portable
 `/PDBALTPATH:%_PDB%` metadata. No UI launch, certificate operation, or Store
 installation is required for these checks. Host application of all catalogue variants,
 native visual verification, independent review, and Store qualification are
-separate gates; these settings alone do not complete issue #7.
+separate gates.
 
 ## Native startup and crash diagnostics
 

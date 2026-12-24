@@ -167,7 +167,7 @@ there is no broad exception catch or success fallback in production imports.
    Reject stale host/metadata generations and failed writes using the existing
    owner contract; retain the previous committed catalogue and rendered chart.
 
-The configuration layer supplies schema-5/protocol-6 serialization, typed
+The configuration layer supplies schema-7/protocol-8 serialization, typed
 mutations and immutable owned snapshots. Native Settings uses those operations
 for rule text, PNG add/select/replace/remove, and explicit application colors.
 The renderer consumes copied literal chart cells and persisted content revisions.
@@ -213,13 +213,4 @@ The module checks establish native codec, local-file, and pure-model behavior.
 Separate configuration/Session tests cover authenticated mutations, atomic saves,
 restart, acknowledged edit chaining, and persistent revision history. Hidden
 Host checks cover target/asset invalidation and icon/manual/personal precedence.
-Actual Settings interaction and visual import verification remain separate gates
-in `docs\parity.md`.
-
-Measured on Windows x64 build `10.0.26300.0`, Visual Studio v145/MSVC
-`14.51.36231`, SDK `10.0.26100.0`: focused Debug and Release builds completed
-with warnings treated as errors; after the durable revision correction both
-executables passed **1,618 checks**. Before the correction, the new regression
-failed on the old remove/reimport cache-key collision.
-The isolated output directory was empty after both runs. No user
-configuration or desktop applications were changed.
+Actual Settings interaction and visual import verification remain separate gates.

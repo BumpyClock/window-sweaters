@@ -16,7 +16,7 @@ inline knitting::TileSpec Finish(const contracts::Configuration& configuration, 
     integration::ChartRecolor recolor) {
     if (configuration.base_override)
         tile = integration::OverrideBase(std::move(tile), configuration.base_override_argb, recolor,
-            colorways::ZigzagContrast(configuration.base_override_argb));
+            icon_yarn::ZigzagContrast(configuration.base_override_argb));
     return knitting::NormalizeTileSpec(std::move(tile));
 }
 

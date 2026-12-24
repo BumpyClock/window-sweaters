@@ -27,7 +27,6 @@ struct WorkToken {
     bool operator==(const WorkToken&) const = default;
 };
 
-// Transient source facts, not persistent identities; empty path means unavailable.
 struct IconInput {
     std::string canonicalAppIdentity;
     std::uint64_t iconRevision{};
@@ -80,9 +79,9 @@ struct PreparationLimits {
 };
 enum class SubmitStatus { Accepted, Deduplicated, Cached, Full, Invalid, Stopped };
 struct PreparationStatistics {
-    std::size_t pendingJobs{}, queued{}, running{}, subscribers{}, completed{};
+    std::size_t pendingJobs{}, subscribers{};
     std::size_t pendingBytes{}, cacheEntries{}, cacheBytes{};
-    std::uint64_t queries{}, cacheHits{}, deduplicated{};
+    std::uint64_t queries{}, cacheHits{};
 };
 
 // Query must honor stop/deadline, bound its allocations, and never call Stop; Submit/Drain/Statistics are thread-safe.

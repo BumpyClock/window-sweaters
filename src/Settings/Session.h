@@ -50,8 +50,6 @@ class Session {
 public:
     Session(Options options,std::function<void(ConnectionState)> publish,SessionTransport transport={});
     ~Session();
-    Session(Session const&)=delete;
-    Session& operator=(Session const&)=delete;
     std::uint64_t Change(ConnectionState const& displayed,bool paused,float width);
     std::uint64_t Change(ConnectionState const& displayed,contracts::Configuration const& appearance);
     std::uint64_t Reset(ConnectionState const& displayed);
@@ -67,7 +65,6 @@ class StartupPreferences final {
 public:
     struct Update {
         startup::Completion completion;
-        startup::DesiredPreference desired;
         std::uint64_t save_generation{};
     };
     explicit StartupPreferences(Session& session,std::shared_ptr<startup::Backend> backend={});
@@ -123,5 +120,4 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 Options ParseOptions();
-bool StartHost(Options const& options);
 }

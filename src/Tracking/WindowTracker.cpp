@@ -27,10 +27,8 @@ Policy MakePolicy(const TrackerConfig& config) {
     policy.fixtureTarget = reinterpret_cast<WindowHandle>(config.fixtureTarget);
     policy.fixtureIdentity = config.initialFixtureIdentity;
     policy.hostPid = GetCurrentProcessId();
-    policy.excludedPids = config.excludedPids;
     policy.excludedClasses = config.excludedClasses;
     policy.maxTargets = std::min(config.maxTargets, TrackerTargetLimit);
-    policy.resizeQuietPeriod = std::max<Milliseconds>(config.resizeQuietPeriod, TrackerTimerPeriodMs);
     policy.selectedTargets = config.selectedTargets;
     return policy;
 }
@@ -139,7 +137,6 @@ private:
 struct Enumeration {
     std::vector<WindowHandle>* handles;
     std::unordered_set<WindowHandle>* seen;
-    bool truncated{};
     bool allocationFailed{};
 };
 
@@ -152,7 +149,6 @@ BOOL CALLBACK EnumerateWindow(HWND hwnd, LPARAM parameter) noexcept {
     }
     const auto handle = reinterpret_cast<WindowHandle>(hwnd);
     if (state.handles->size() >= TrackerEnumerationLimit) {
-        state.truncated = true;
         return FALSE;
     }
     try {
@@ -234,10 +230,6 @@ Observation WindowTracker::Query(HWND hwnd, NativeQueryFailure* failure) {
     if (!GetWindowRect(hwnd,&outer)) return failed(NativeQueryStage::WindowBounds,GetLastError());
     if (!GetMonitorInfoW(monitor,&monitorInfo)) return failed(NativeQueryStage::Monitor,GetLastError());
     if (rect.right<=rect.left || rect.bottom<=rect.top) return failed(NativeQueryStage::EmptyBounds);
-    if (failure) {
-        // Earlier successful APIs may leave a nonzero last-error value.
-        *failure={};
-    }
     DWORD finalPid{};
     wchar_t finalClassName[256]{};
     if (!IsWindow(hwnd)) {
@@ -277,16 +269,6 @@ bool WindowTracker::Start(ActionBatch& initialActions) {
         if (!config_.initialFixtureIdentity) {
             stats_.lastWin32Error = ERROR_INVALID_PARAMETER;
             return false;
-        }
-        if (config_.mode==TrackingMode::SelectedOnly) {
-            for (const auto& selected:config_.selectedTargets) {
-                const auto observation=Query(reinterpret_cast<HWND>(selected.hwnd));
-                const auto eligibility=Evaluate(observation,model_.GetPolicy());
-                if (eligibility!=Eligibility::Eligible && eligibility!=Eligibility::Suppressed) {
-                    stats_.lastWin32Error=ERROR_INVALID_WINDOW_HANDLE;
-                    return false;
-                }
-            }
         }
         auto policy = MakePolicy(config_);
         const auto observation = Query(config_.fixtureTarget);
@@ -409,9 +391,7 @@ void WindowTracker::OnWinEvent(DWORD event, HWND hwnd, LONG objectId, LONG child
         !model_.SelectionActive(reinterpret_cast<WindowHandle>(hwnd))) return;
     DWORD pid{};
     GetWindowThreadProcessId(hwnd, &pid);
-    if (pid == GetCurrentProcessId()
-        || std::find(config_.excludedPids.begin(), config_.excludedPids.end(), pid)
-            != config_.excludedPids.end()) {
+    if (pid == GetCurrentProcessId()) {
         return;
     }
     ++stats_.callbacks;
@@ -430,7 +410,6 @@ void WindowTracker::OnWinEvent(DWORD event, HWND hwnd, LONG objectId, LONG child
                 Has(dirty, Dirty::Geometry), std::nullopt,
                 config_.mode==TrackingMode::SelectedOnly && event==EVENT_OBJECT_DESTROY);
     } catch (...) {
-        ++stats_.queueOverflows;
         reconciliationRequested_ = true;
         stats_.lastWin32Error = ERROR_NOT_ENOUGH_MEMORY;
     }
@@ -467,7 +446,6 @@ void WindowTracker::Enqueue(WindowHandle hwnd, Dirty dirty, std::optional<Millis
             throw;
         }
     } else {
-        ++stats_.queueOverflows;
         reconciliationRequested_ = true;
     }
     PostDispatch();
@@ -494,7 +472,6 @@ void WindowTracker::Probe(WindowHandle hwnd, const Pending& pending, Millisecond
     const auto current = model_.Current(hwnd);
     if (!current) geometryReprobe_.Cancel(hwnd);
     else if (pending.geometryHint && !geometryReprobe_.Request(*current, now)) {
-        ++stats_.queueOverflows;
         reconciliationRequested_ = true;
     }
 }
@@ -527,9 +504,6 @@ void WindowTracker::Reconcile(Milliseconds now) {
             std::unordered_set<WindowHandle> seen(reconciliation_.begin(), reconciliation_.end());
             Enumeration enumeration{&reconciliation_, &seen};
             EnumWindows(EnumerateWindow, reinterpret_cast<LPARAM>(&enumeration));
-            if (enumeration.truncated) {
-                ++stats_.enumerationTruncations;
-            }
             if (enumeration.allocationFailed) {
                 stats_.lastWin32Error = ERROR_NOT_ENOUGH_MEMORY;
             }
@@ -537,7 +511,6 @@ void WindowTracker::Reconcile(Milliseconds now) {
         reconciliationIndex_ = 0;
         nextReconciliation_ = now + TrackerReconcilePeriodMs;
         reconciliationRequested_ = false;
-        ++stats_.reconciliations;
     }
     for (std::size_t work = 0; work < TrackerReconcileBudget
          && reconciliationIndex_ < reconciliation_.size(); ++work) {
@@ -588,10 +561,7 @@ bool WindowTracker::ValidateWork(const WorkToken& token, ActionBatch& updates) {
     const auto pending = found != pending_.end() ? found->second : Pending{};
     if (found != pending_.end()) {
         pending_.erase(found);
-        const auto queued = std::find(queue_.begin(), queue_.end(), token.target.hwnd);
-        if (queued != queue_.end()) {
-            queue_.erase(queued);
-        }
+        std::erase(queue_, token.target.hwnd);
     }
     Probe(token.target.hwnd, pending, GetTickCount64(), updates);
     return model_.Accepts(token);

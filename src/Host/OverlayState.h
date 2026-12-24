@@ -17,6 +17,7 @@ struct OverlayState {
     bool excluded{};
 
     bool Matches(const tracking::TargetId& id) const noexcept { return target == id; }
+    tracking::WorkToken Token() const noexcept { return {target, appearanceRevision}; }
 
     bool Synchronize(const tracking::TrackingModel& model, const tracking::WorkToken& token) noexcept {
         if (!Matches(token.target)) return false;

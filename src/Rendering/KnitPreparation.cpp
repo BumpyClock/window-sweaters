@@ -13,9 +13,7 @@ namespace window_sweaters::rendering {
 using knitting::detail::Check;
 using knitting::detail::ComPtr;
 
-namespace {
-
-KnitFrameSpec Normalize(KnitFrameSpec f) {
+KnitFrameSpec KnitPreparation::Normalize(KnitFrameSpec f) {
     if (!std::isfinite(f.widthDip) || !std::isfinite(f.heightDip)
         || !std::isfinite(f.radiusDip) || !std::isfinite(f.bandDip)
         || !std::isfinite(f.tuckDip) || !std::isfinite(f.deviceScale)
@@ -30,8 +28,6 @@ KnitFrameSpec Normalize(KnitFrameSpec f) {
         f.widthDip = static_cast<float>(f.contentWidthPixels) / f.deviceScale;
         f.heightDip = static_cast<float>(f.contentHeightPixels) / f.deviceScale;
     }
-    if (!std::isfinite(f.widthDip) || !std::isfinite(f.heightDip))
-        throw std::invalid_argument("Derived knit frame dimensions are nonfinite");
     f.bandDip = std::max(2.f, f.bandDip);
     f.radiusDip = std::clamp(f.radiusDip, 0.f, std::min(f.widthDip, f.heightDip) * 0.5f);
     f.tuckDip = std::max(1.f, f.tuckDip);
@@ -39,6 +35,8 @@ KnitFrameSpec Normalize(KnitFrameSpec f) {
     if (f.tuckDip > half) f.tuckDip = half > 1.f ? half : 1.f;
     return f;
 }
+
+namespace {
 
 ComPtr<ID2D1Geometry> Ring(ID2D1Factory* factory, const KnitFrameSpec& f) {
     ComPtr<ID2D1RoundedRectangleGeometry> outer, inner;

@@ -27,20 +27,15 @@ struct TrackerConfig {
     TrackingMode mode{TrackingMode::Production};
     HWND fixtureTarget{};
     std::optional<WindowIdentity> initialFixtureIdentity;
-    std::vector<std::uint32_t> excludedPids;
     std::vector<std::wstring> excludedClasses;
     std::size_t maxTargets{512};
-    Milliseconds resizeQuietPeriod{250};
     std::vector<WindowSelection> selectedTargets;
 };
 
 struct TrackerStats {
     std::uint64_t callbacks{};
     std::uint64_t coalesced{};
-    std::uint64_t queueOverflows{};
     std::uint64_t uncertainQueries{};
-    std::uint64_t reconciliations{};
-    std::uint64_t enumerationTruncations{};
     DWORD lastWin32Error{};
 };
 

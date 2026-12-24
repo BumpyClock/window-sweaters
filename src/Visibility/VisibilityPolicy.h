@@ -35,7 +35,6 @@ enum class Suppression {
     Hidden, Minimized, Cloaked, Maximized, Fullscreen, OffDesktop, OverlayUnassociated
 };
 
-// Copies have no connection to mutable native state and can be passed to workers.
 class PolicySnapshot final {
 public:
     std::uint64_t Revision() const noexcept { return revision_; }
@@ -87,7 +86,6 @@ struct ProbeToken {
 };
 
 enum class OverlayAssociation { Matching, CurrentDesktopVerified, Missing, Mismatched, RecreateRequired, Uncertain };
-enum class OverlayDesktopCapability { NotQueried, Available, Unsupported };
 
 struct WindowSnapshot {
     DesktopId desktop;
@@ -98,8 +96,6 @@ struct WindowSnapshot {
     bool maximized{};
     bool fullscreen{};
     OverlayAssociation overlay{OverlayAssociation::Uncertain};
-    std::optional<DesktopId> overlayDesktop;
-    OverlayDesktopCapability overlayDesktopCapability{OverlayDesktopCapability::NotQueried};
 };
 
 struct Observation {
@@ -119,7 +115,6 @@ struct Transition {
     bool recreate{};
 };
 
-// One instance per tracking lifetime; the host still owns overlay creation/destruction.
 class TargetVisibility final {
 public:
     explicit TargetVisibility(TargetId target) noexcept : target_(target) {}

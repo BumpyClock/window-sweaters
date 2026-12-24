@@ -233,7 +233,6 @@ ws_knit_layout ChartLayout(const TileSpec& spec, const ws_knit_gauge& material) 
     int scale = spec.rasterScale ? spec.rasterScale : step < 4.f ? 4 : 2;
     if (columns > 4096 || rows > 4096 || width > 4096 / scale || height > 4096 / scale)
         throw std::invalid_argument("Chart tile exceeds raster limits");
-    if (raised) YarnCellCount(columns, rows);
     return {columns, rows, width, height, scale, sw, step / (1.f - material.row_overlap),
         step, std::max(sw * material.yarn, raised ? .8f : .35f)};
 }
@@ -320,10 +319,7 @@ std::shared_ptr<const Tile> MakeTile(const TileSpec& spec) {
         tile->layout.yarn_width = tile->layout.stitch_width * .55f;
     std::vector<detail::YarnCell> cells;
     if (spec.chart) {
-        auto count = YarnCellCount(tile->layout.columns, tile->layout.rows);
-        if (count > cells.max_size())
-            throw std::invalid_argument("Chart yarn cell allocation exceeds vector limit");
-        cells.reserve(count);
+        cells.reserve(YarnCellCount(tile->layout.columns, tile->layout.rows));
         const auto& ch = *spec.chart;
         for (int j = -2; j <= tile->layout.rows + 1; ++j)
             for (int i = -2; i <= tile->layout.columns + 1; ++i) {

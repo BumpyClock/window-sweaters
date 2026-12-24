@@ -38,7 +38,6 @@ uint32_t ws_knit_mix(uint32_t value);
 float ws_knit_noise(int column, int row);
 int ws_knit_emit_stockinette(const ws_knit_gauge* gauge, const ws_knit_layout* layout,
                             int raised, ws_knit_path_writer writer);
-/* stitch: 0 stockinette, 1 rib, 2 garter, matching the authored source modes. */
 int ws_knit_emit_plain(const ws_knit_gauge* gauge, const ws_knit_layout* layout,
                       int stitch, ws_knit_path_writer writer);
 int ws_knit_emit_cell(const ws_knit_gauge* gauge, const ws_knit_layout* layout,

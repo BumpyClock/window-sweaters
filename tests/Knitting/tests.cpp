@@ -211,16 +211,21 @@ void CacheAndInvalidInputs() {
     Invalid([&] { probe.Get(changed); }, "Excess tile allocation rejected");
 }
 
+RasterImage Crop(const RasterImage& image, std::uint32_t x, std::uint32_t y,
+                 std::uint32_t width, std::uint32_t height) {
+    RasterImage crop{width, height, width*4, {}};
+    crop.pixels.reserve(static_cast<std::size_t>(width)*height);
+    for (std::uint32_t row = 0; row < height; ++row)
+        for (std::uint32_t column = 0; column < width; ++column)
+            crop.pixels.push_back(Pixel(image, x+column, y+row));
+    return crop;
+}
+
 RasterImage BandImage(const KnitPerimeter& perimeter) {
     auto image = snapshot->Render(perimeter);
     const auto m = perimeter.shadowMarginPixels;
     Require(image.width > 2*m && image.height > 2*m, "Shadow margin fits the composed perimeter");
-    RasterImage band{image.width - 2*m, image.height - 2*m, (image.width - 2*m) * 4, {}};
-    band.pixels.reserve(static_cast<std::size_t>(band.width) * band.height);
-    for (std::uint32_t y = m; y < image.height - m; ++y)
-        for (std::uint32_t x = m; x < image.width - m; ++x)
-            band.pixels.push_back(image.pixels[static_cast<std::size_t>(y) * image.width + x]);
-    return band;
+    return Crop(image, m, m, image.width - 2*m, image.height - 2*m);
 }
 
 void DpiTileReuse() {
@@ -445,10 +450,7 @@ void SourceTextureDiagnosis(const std::filesystem::path& root) {
     auto directDetail = TileDetail(direct, layout, 62);
     SavePng(directDetail, (output / L"spotify-corrected-detail.png").c_str());
     auto upstream = LoadPng(root / L"references" / L"app-05.png");
-    RasterImage crop{640, 80, 2560, {}};
-    crop.pixels.resize(640*80);
-    for (std::uint32_t y = 0; y < 80; ++y)
-        for (std::uint32_t x = 0; x < 640; ++x) crop.pixels[y*640+x] = Pixel(upstream, 76+x, 602+y);
+    auto crop = Crop(upstream, 76, 602, 640, 80);
     SavePng(crop, (output / L"spotify-source-detail.png").c_str());
     auto metric = [&](const RasterImage& candidate) {
         double absolute = 0, square = 0, baselineEnergy = 0, candidateEnergy = 0;
@@ -699,11 +701,7 @@ void RenderBehavior(const std::filesystem::path& root) {
     tile.baseArgb = 0xff497641u;
     auto magnified = frame; magnified.deviceScale = 8;
     auto detailImage = BandFrame(magnified, tile, cache);
-    RasterImage detail{640, 80, 2560, {}};
-    detail.pixels.resize(static_cast<std::size_t>(detail.width) * detail.height);
-    for (std::uint32_t y = 0; y < detail.height; ++y)
-        for (std::uint32_t x = 0; x < detail.width; ++x)
-            detail.pixels[static_cast<std::size_t>(y) * detail.width + x] = Pixel(detailImage, 800+x, y);
+    auto detail = Crop(detailImage, 800, 0, 640, 80);
     SavePng(detail, (output / L"raised-stitch-detail-4x.png").c_str());
     ReferenceGeometry(image, root);
     ReferenceStitches(detail, root);
@@ -1144,16 +1142,6 @@ void SpecialFinishContracts() {
                 && perimeter.shadowMarginPixels==(bandPixels+1)/2,
                 "Narrow/wide fabric maintains exact physical band, content and half-band shadow margin");
         }
-}
-
-RasterImage Crop(const RasterImage& image, std::uint32_t x, std::uint32_t y,
-                 std::uint32_t width, std::uint32_t height) {
-    RasterImage crop{width, height, width*4, {}};
-    crop.pixels.reserve(static_cast<std::size_t>(width)*height);
-    for (std::uint32_t row = 0; row < height; ++row)
-        for (std::uint32_t column = 0; column < width; ++column)
-            crop.pixels.push_back(Pixel(image, x+column, y+row));
-    return crop;
 }
 
 std::array<double, 4> TextureMetrics(const RasterImage& source, const RasterImage& candidate) {

@@ -23,8 +23,6 @@ public:
     explicit Preview(std::function<void(std::shared_ptr<PreviewResult const>)> publish,RenderFactory render_factory={},
         std::filesystem::path storage_directory={});
     ~Preview();
-    Preview(Preview const&)=delete;
-    Preview& operator=(Preview const&)=delete;
     std::uint64_t Submit(contracts::Configuration const& configuration);
     void Stop() noexcept;
 private:

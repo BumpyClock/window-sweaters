@@ -13,7 +13,6 @@ namespace window_sweaters::icon_yarn {
 inline constexpr std::size_t IconSide = 48;
 inline constexpr std::size_t IconPixelCount = IconSide * IconSide;
 
-// sRGB bytes, top-down rows; RGB is premultiplied by alpha, not linear-light RGB.
 struct PremultipliedRgba8 {
     std::uint8_t r{}, g{}, b{}, a{};
     bool operator==(const PremultipliedRgba8&) const = default;
@@ -51,7 +50,6 @@ struct Fallback {
 using PaletteResult = std::variant<SampledPalette, Fallback>;
 using PixelResult = std::variant<IconPixels, Fallback>;
 
-// Persistent canonical kind-prefixed UTF-8 identity only, never PID, title, display name or executable basename.
 PaletteResult SamplePalette(std::span<const PremultipliedRgba8> pixels, std::string_view canonicalAppIdentity);
 std::uint32_t FallbackAccent(std::uint32_t baseArgb, std::uint32_t contrastArgb) noexcept;
 std::uint32_t ZigzagContrast(std::uint32_t opaqueArgb) noexcept;

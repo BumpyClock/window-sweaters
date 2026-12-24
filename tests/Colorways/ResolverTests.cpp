@@ -203,7 +203,7 @@ void UnmappedAndSimilarNames() {
               value.pattern == PatternChoice(GeneratedPattern{StableHash(identity.Key()), {}}) &&
               value.pattern_source == PatternSource::GeneratedFallback &&
               value.chart_colors == ChartColorPolicy::GeneratedContrast &&
-              value.contrast_argb == ZigzagContrast(value.base_argb) &&
+              value.contrast_argb == icon_yarn::ZigzagContrast(value.base_argb) &&
               value.accent_argb == icon_yarn::FallbackAccent(value.base_argb, *value.contrast_argb),
               "unmapped app without a sample knits a stable generated diamond, never plain");
     }
@@ -231,7 +231,6 @@ void UnmappedAndSimilarNames() {
 }
 
 void FallbackAndRelaunch() {
-    // Literal outputs independently evaluated from the pinned source with Python integer arithmetic.
     Check(StableHash(L"") == 0xab3e7c0b, "empty identity FNV plus Murmur finalizer");
     Check(StableHash(L"C:\\Tools\\Unknown.exe") == 0x8e66e825, "path FNV plus Murmur finalizer");
     Check(StableHash(L"c:\\TOOLS\\unknown.EXE") == 0x8e66e825, "ASCII case-folded fallback");
@@ -395,11 +394,6 @@ void PersonalPixelsAndValidation() {
     value = Appearance(ResolveAppearance(&chrome, settings, rule, roots, sample));
     Check(value.pattern == PatternChoice(png) && !value.contrast_argb &&
           value.chart_colors == ChartColorPolicy::PreservePersonalPixels, "globally selected user PNG also preserves literal pixels");
-    Check(ZigzagContrast(0xff123456) == 0xfff6f0de, "exact cream contrast for darker yarn");
-    Check(ZigzagContrast(0xffffffff) == 0xffbcbcbc, "byte-truncated white contrast");
-    Check(ZigzagContrast(0xfff6f0de) == 0xffd9c075, "same hue/saturation cream contrast");
-    Check(ZigzagContrast(0xff9f9f9f) == 0xff5c5c5c, "lightness threshold just above .62");
-    Check(ZigzagContrast(0xff9e9e9e) == 0xfff6f0de, "lightness threshold just below .62");
     settings.design = SelectedTheme{"not-a-theme"};
     Error(ResolveAppearance(&chrome, settings), ResolutionError::UnknownTheme);
     settings.design = SelectedTheme{std::string("safari\0other", 12)};

@@ -174,14 +174,13 @@ struct ConfigurationServer::Impl {
     }
     MutationResult Apply(Message const& request,bool pause_width_only) {
         auto current=SnapshotResult();
-        if (!Valid(request.configuration) || request.request_id==0 || EmptyIdentity(request.client) ||
+        if (request.request_id==0 || EmptyIdentity(request.client) ||
             request.status!=Status::saved ||
             (request.operation!=Operation::mutate && request.operation!=Operation::reset &&
                 request.operation!=Operation::eligibility && request.operation!=Operation::imports &&
                 request.operation!=Operation::startup))
             return {Status::invalid,current.configuration};
         if (request.server!=server) return {Status::wrong_instance,current.configuration};
-        // Only an explicit snapshot handshake admits a client; retired tokens never revive.
         std::unique_lock lease_lock(mutex);
         bool local=request.client==local_client && request.client_lease==0;
         ClientLease* lease=local?nullptr:FindLease(request);
@@ -295,7 +294,8 @@ struct ConfigurationServer::Impl {
         }
     }
     Handle CreatePipe() {
-        auto sddl=PipeSecuritySddl();
+        // Logon SID, not user SID: one authenticated logon, not every logon of the user.
+        auto sddl=L"D:P(A;;GRGW;;;"+CurrentIdentity().logon_sid+L")";
         PSECURITY_DESCRIPTOR descriptor=nullptr;
         if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(),SDDL_REVISION_1,&descriptor,nullptr))
             throw std::runtime_error("Cannot create settings pipe security descriptor");
@@ -427,12 +427,6 @@ std::future<MutationResult> ConfigurationServer::SubmitEligibility(applications:
     Message request; request.operation=Operation::eligibility; request.server=impl_->server;
     request.client=impl_->local_client; request.request_id=++impl_->local_request;
     request.configuration.revision=expected_revision; request.eligibility=std::move(mutation);
-    return impl_->Enqueue(request);
-}
-std::future<MutationResult> ConfigurationServer::SubmitImport(ImportMutation mutation,std::uint64_t revision) {
-    Message request; request.operation=Operation::imports; request.server=impl_->server;
-    request.client=impl_->local_client; request.request_id=++impl_->local_request;
-    request.configuration.revision=revision; request.import_edit=std::move(mutation);
     return impl_->Enqueue(request);
 }
 }

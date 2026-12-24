@@ -346,7 +346,6 @@ void BindingCases(std::filesystem::path const& root) {
             std::wstring(argv[4]) == L"--endpoint-suffix" && std::wstring(argv[5]) == options.endpoint_suffix,
         "Test storage and safe endpoint are passed as verified, correctly quoted options");
     LocalFree(argv);
-    // Deliberately do not call LaunchSettings: native tests never open UI.
     host.Quit();
     Require(host.SettingsLaunch().error == ERROR_INVALID_STATE, "A quit host cannot relaunch Settings");
 }
@@ -459,10 +458,12 @@ int wmain(int argc, wchar_t** argv) {
             BindingCases(root);
             LaunchDiagnosticsCases(root);
         } catch (...) {
-            std::filesystem::remove_all(root);
+            std::error_code ignored;
+            std::filesystem::remove_all(root, ignored);
             throw;
         }
-        std::filesystem::remove_all(root);
+        std::error_code ignored;
+        std::filesystem::remove_all(root, ignored);
         std::cout << "ConfigurationHost: " << checks << " checks passed\n";
         return 0;
     } catch (std::exception const& error) {

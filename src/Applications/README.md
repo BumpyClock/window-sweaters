@@ -54,11 +54,6 @@ ambiguity, lifetime reuse, Unicode identity handling, cache validation, byte/cou
 pressure, cancellation retirement and snapshot counts. Native probes use only this test executable,
 its hidden root, its no-window child lifetime fixture, and invalid handles.
 
-This is the source/test prerequisite for issue #8, not complete application preferences. Host wiring,
-schema3 persistence and the native application list remain separate integration work. At landing,
-release notes should describe distinct packaged host-window owners and conservative suppression of
-unverified hosted owners; no Settings behavior is implemented by this module change.
-
 Public API references:
 
 - [SHGetPropertyStoreForWindow](https://learn.microsoft.com/windows/win32/api/shellapi/nf-shellapi-shgetpropertystoreforwindow)

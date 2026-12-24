@@ -36,17 +36,15 @@ No packaging NuGet dependency is added.
 `WindowSweaters.Package` is the first project in `WindowSweaters.sln`, so a
 fresh Visual Studio open treats it as the startup project. If this machine
 already saved a different startup project, right-click
-`WindowSweaters.Package` and choose **Set as Startup Project** once. The
-current Visual Studio session has that startup project set.
+`WindowSweaters.Package` and choose **Set as Startup Project** once.
 
 The packaging project is Release-only. Solution `Debug|x64` and `Debug|ARM64`
 map it to `Release|x64` and `Release|ARM64`. That mapping is intentional; it is
 not a missing Debug configuration. Build and Deploy are enabled for those
 mappings so F5 and Ctrl+F5 (**Start Without Debugging**) can build, deploy, and
-launch the package. After a solution reload, the mapping warning was gone.
+launch the package.
 Configuration Manager shows solution `Debug|x64` mapping the WAP project to
-`Release|x64` with Build and Deploy checked. An amd64 MSBuild package build
-completed successfully.
+`Release|x64` with Build and Deploy checked.
 
 The WAP project has no redundant solution project dependencies. Inside Visual
 Studio, `PrepareWindowSweatersPayload` first runs
@@ -57,31 +55,11 @@ start Settings (`EntryPointExe` is `WindowSweaters.Settings.exe`).
 
 Settings references `WindowSweaters.Startup.Settings.vcxproj`, a distinct
 project GUID that imports the shared startup sources with `/MD` and `/MDd`.
-Host retains `WindowSweaters.Startup.vcxproj` with `/MT` and `/MTd`. That
-split resolved the missing
-`Startup\MultiThreadedDebugDLL\WindowSweaters.Startup.lib` link failure.
+Host retains `WindowSweaters.Startup.vcxproj` with `/MT` and `/MTd`.
 
 F5/Ctrl+F5 deploy uses Windows Developer Mode and local package deployment.
-The user authorized that local Visual Studio development registration. It does
-not sign, trust a certificate, change OS settings, or prove Store-installed
-execution. It registered the x64 Development `0.1.0.0` layout, not the
-unsigned x64/ARM64 `0.2.0.0` delivery bundle.
-
-F5 then deployed and launched x64 Development `0.1.0.0` Settings. The debugger
-first paused on thrown `winrt::hresult_error` because **Break when this
-exception type is thrown** was checked. Continuing past those first-chance
-stops produced a responsive Settings UI connected to Host.
-`settings-startup.log` recorded successful `window-activated` and
-`apps-presentation-ready` stages. Throw sites were not identified; symbols
-were missing. This records handled first-chance stops, not that every
-`hresult_error` is harmless. The local checkbox was then unchecked for
-`winrt::hresult_error` only. Production exception handling was not changed.
-That uncheck does not hide unhandled errors and is not a reason to disable
-other first-chance breaks.
-
-After Stop Debugging, Visual Studio **Start Without Debugging** launched a
-fresh packaged Settings process with the same responsive Connected UI. Both
-launch paths were verified.
+It does not sign, trust a certificate, change OS settings, or prove
+Store-installed execution.
 
 ## Visual Studio bundles
 
@@ -104,9 +82,8 @@ builds; it is not limited to the publish wizard.
 `PackageChannel`, `PackageVersion`, and `StoreIdentityProps` remain the
 project's identity/version inputs. If the wizard sets
 `UapAppxPackageBuildMode` to `StoreUpload` or `StoreAndSideload` and
-`PackageChannel` is unset, WAP now selects Store. It previously kept the
-Development default, so Store-mode packages still used checked-in
-development metadata. An explicit Development channel with Store
+`PackageChannel` is unset, WAP selects Store.
+An explicit Development channel with Store
 publishing mode is rejected. `scripts\package.ps1` still defaults to
 Development unless `-Channel Store`. Bundle creation does not enable
 signing, installation, Store association, upload, or publication. Store
@@ -125,14 +102,6 @@ The checked-in identity is **not a Store identity**:
 - Display name: `Window Sweaters (Development)`
 - Version: `0.1.0.0`
 
-The Store wizard previously generated that development metadata because
-`PackageChannel` stayed at its Development default while publishing mode
-was `StoreUpload` or `StoreAndSideload`. Store rejected PublisherDisplayName
-`Window Sweaters Development` because it does not match `Weakly Design`.
-WAP now selects Store for those publishing modes unless `PackageChannel`
-is already set, and rejects Development plus Store publishing mode. The
-CLI still defaults to Development unless `-Channel Store`.
-
 Store mode requires a local MSBuild property file. Copy
 `WindowSweaters.Store.props.example` to `WindowSweaters.Store.props.user`,
 then set `PackageName`, `PackagePublisher`, and
@@ -143,8 +112,7 @@ Partner Center. The `.user` file is git-ignored and contains no
 credentials. Development/example identities and incomplete values are
 rejected.
 
-Previously uploaded packages used the development identity and a hidden
-Host Application. Regenerate both architectures and a bundle in Store
+Regenerate both architectures and a bundle in Store
 mode after building native Release outputs:
 
 ```powershell
@@ -227,13 +195,7 @@ unsigned `.msix`, corresponding-source `.zip`, `payload-report.json` and
 The combined `.msixbundle` and its validation report sit in the version folder.
 Older versions remain separate and are never bundle inputs.
 
-The development delivery artifact is
-`packaging\artifacts\Development\0.2.0.0\WindowSweaters.Package_0.2.0.0_arm64_x64.msixbundle`.
-It is unsigned and has no installed-package qualification. Both architecture
-payloads validate against their source/build receipts; source archives are
-identical and reproducible without Git. Previously uploaded Store packages
-are obsolete: they used development identity and a hidden Host
-Application. Regenerate Store-channel artifacts at
+Regenerate Store-channel artifacts at
 `packaging\artifacts\Store\<Version>` with the Partner Center identity
 file. This does not upload, certify, or publish.
 `packaging\obj\inspection` contains the validated unpacked package.
@@ -288,13 +250,6 @@ repository `out`; pass the same root to both build and package commands.
 
 **Not verified:** signed installation, ARM64 runtime execution, startup enable/disable on an installed
 package, a clean Windows 11 22000 machine, WACK/Store certification or publication.
-The unsigned Development `0.2.0.0` x64/ARM64 bundle remains unsigned and is not
-signed-installation or ARM64-runtime qualified. Visual Studio F5/Ctrl+F5
-registered a separate local x64 Development `0.1.0.0` layout after explicit
-user approval of local Visual Studio development package deployment. No
-certificate, signing, trust insertion, Store upload, or submission was
-performed. OS settings were not changed. Partner Center identity remains
-deferred.
 
 ## Authoritative schema references
 

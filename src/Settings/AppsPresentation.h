@@ -38,13 +38,9 @@ inline ChartMutation ClassifyChartMutation(contracts::ImportMutation const& muta
     return ChartMutation::none;
 }
 struct ChartActionState { bool use_chart,manage_chart,clear_chart; };
-// The placeholder (no known chosen chart) can never queue an empty SelectPng;
-// clearing a manual import is only the separate Clear imported chart action.
 inline ChartActionState ChartActions(bool editable,bool chosen_known,bool chosen_is_active,bool manual_chart_active) noexcept {
     return {editable && chosen_known && !chosen_is_active,editable && chosen_known,editable && manual_chart_active};
 }
-// Chart to highlight (never apply) once the host acknowledges an add or replace;
-// a user choice made after the mutation was queued always wins.
 inline std::string ChartToHighlight(ChartMutation kind,std::string const& added_name,std::string const& replaced_id,
     std::span<contracts::ChartMetadata const> before,std::span<contracts::ChartMetadata const> after,
     bool user_chose_since_queued,bool saved) {
@@ -61,9 +57,6 @@ inline std::string ChartToHighlight(ChartMutation kind,std::string const& added_
 inline double PreservedViewportOffset(double captured,double scrollableHeight) noexcept {
     return std::clamp(captured,0.0,std::max(0.0,scrollableHeight));
 }
-// Tracks whether the rules editor holds text the host has not saved. Only a
-// settled SetRulesText or ReadRulesFile may replace it, and never over a
-// newer user edit made after that mutation was queued.
 class RulesDraft {
 public:
     enum class Kind { none, other, save_text, read_file };

@@ -1,6 +1,7 @@
 #include "..\..\src\Configuration\ConfigurationServer.h"
 #include "..\..\src\Configuration\Storage.h"
 #include "..\..\src\Configuration\Pipe.h"
+#include "TestSupport.h"
 #include <aclapi.h>
 #include <sddl.h>
 #include <fstream>
@@ -24,9 +25,6 @@ void Require(bool value,char const* label) {
     ++checks;
     if (!value) throw std::runtime_error(label);
 }
-std::filesystem::path Self() {
-    wchar_t path[32768]{}; GetModuleFileNameW(nullptr,path,32768); return path;
-}
 Message SnapshotRequest(std::uint64_t id=1) {
     Message value; value.client=NewIdentity(); value.request_id=id; return value;
 }
@@ -34,9 +32,6 @@ Message Mutation(Message const& snapshot,std::uint64_t id,float width,bool pause
     Message value=snapshot;
     value.operation=Operation::mutate; value.status=Status::saved; value.request_id=id;
     value.configuration.border_width_dip=width; value.configuration.paused=paused; return value;
-}
-std::vector<char> Bytes(std::filesystem::path const& path) {
-    std::ifstream stream(path,std::ios::binary); return {std::istreambuf_iterator<char>(stream),{}};
 }
 Handle OpenPipe(std::wstring const& endpoint) {
     WaitNamedPipeW(endpoint.c_str(),io_timeout_ms);

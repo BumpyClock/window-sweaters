@@ -1,8 +1,7 @@
 # Physical geometry contract
 
-This module is the standalone geometry portion of issue #12. It does not complete
-#12, integrate the host/renderer, implement a target tracker, or qualify a physical
-mixed-DPI setup.
+This module is the standalone geometry portion of issue #12. It does not implement
+a target tracker or qualify a physical mixed-DPI setup.
 
 ## Integration
 
@@ -152,7 +151,6 @@ region with all four preferences. Only these owned hidden fixtures are mutated;
 no user-app pixels are read and no window is shown. The test alone links `gdi32.lib`
 for its owned region. Thread PMv2 awareness is restored after fixture cleanup.
 
-Measured focused Debug/Release runs: 1645 checks each on v145 / SDK 10.0.26100.0.
 These checks establish geometry policy and native fact acquisition, not actual
 corner outlines. Missing evidence: #4 stacking integration, #5 live renderer
 integration, user-screenshot corner comparison after the GPU mask update, actual

@@ -30,6 +30,7 @@
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <ranges>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -65,33 +66,18 @@ constexpr wchar_t Usage[] =
     L"WindowSweaters.Host.exe --integration-contract  (scripted checks; no desktop launch)\n"
     L"WindowSweaters.Host.exe --help\n";
 
-class Handle final {
-public:
-    explicit Handle(HANDLE value = nullptr) noexcept : value_(value) {}
-    ~Handle() { if (value_ && value_ != INVALID_HANDLE_VALUE) CloseHandle(value_); }
-    Handle(const Handle&) = delete;
-    Handle& operator=(const Handle&) = delete;
-    HANDLE Get() const noexcept { return value_; }
-private:
-    HANDLE value_;
-};
-
-using PreviewSelection = WindowSelection;
-
 std::optional<std::uint64_t> ParseUnsigned(std::wstring_view text) {
     if (text.empty() || text.size()>20 || text[0]<L'0' || text[0]>L'9') return std::nullopt;
     const std::wstring value(text);
     wchar_t* end{};
     errno=0;
     const bool hex=value.starts_with(L"0x") || value.starts_with(L"0X");
-    for (const auto c:text)
-        if (c==L' ' || c==L'\t' || c==L'\r' || c==L'\n') return std::nullopt;
     const auto number=std::wcstoull(value.c_str(),&end,hex?16:10);
     return errno!=ERANGE && end!=value.c_str() && *end==L'\0' ?
         std::optional<std::uint64_t>(number) : std::nullopt;
 }
 
-std::optional<PreviewSelection> ParsePreviewSelection(std::wstring_view text) {
+std::optional<WindowSelection> ParsePreviewSelection(std::wstring_view text) {
     std::array<std::uint64_t,4> parts{};
     for (std::size_t i=0;i<parts.size();++i) {
         const auto end=text.find(L':');
@@ -102,18 +88,17 @@ std::optional<PreviewSelection> ParsePreviewSelection(std::wstring_view text) {
         if (end!=std::wstring_view::npos) text.remove_prefix(end+1);
     }
     if (parts[0]>std::numeric_limits<UINT_PTR>::max() || parts[1]>UINT32_MAX) return std::nullopt;
-    return PreviewSelection{static_cast<WindowHandle>(parts[0]),
+    return WindowSelection{static_cast<WindowHandle>(parts[0]),
         {static_cast<std::uint32_t>(parts[1]),parts[2],parts[3]}};
 }
 
 struct Options {
     HWND target{};
-    bool testMode{};
     bool help{};
     bool integrationContract{};
     WindowHandle inspectPreview{};
     WindowHandle inspectFixture{};
-    std::vector<PreviewSelection> preview;
+    std::vector<WindowSelection> preview;
     std::optional<WindowIdentity> fixtureIdentity;
     std::filesystem::path probeOutput;
     window_sweaters::integration::ConfigurationHostOptions configuration;
@@ -149,8 +134,8 @@ bool ParseOptions(Options& options) {
     bool valid = true;
     for (int index = 1; index < count && valid; ++index) {
         if (std::wcscmp(arguments[index], L"--test-mode") == 0) {
-            valid = !options.testMode;
-            options.testMode = true;
+            valid = !options.configuration.test_mode;
+            options.configuration.test_mode = true;
         } else if (std::wcscmp(arguments[index], L"--help") == 0) {
             options.help = true;
         } else if (std::wcscmp(arguments[index], L"--integration-contract") == 0) {
@@ -198,34 +183,33 @@ bool ParseOptions(Options& options) {
     }
     LocalFree(arguments);
     if (options.integrationContract) valid = valid && count == 2;
-    options.configuration.test_mode = options.testMode;
     const auto& storage = options.configuration.storage_directory;
     const auto& suffix = options.configuration.endpoint_suffix;
     if (!storage.empty() || !suffix.empty()) {
-        valid = valid && options.testMode && storage.is_absolute() && !suffix.empty() && suffix.size() <= 48;
+        valid = valid && options.configuration.test_mode && storage.is_absolute() && !suffix.empty() && suffix.size() <= 48;
         for (const auto c : suffix)
             valid = valid && ((c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z') ||
                 (c >= L'0' && c <= L'9') || c == L'-' || c == L'_');
     }
     if (!options.preview.empty())
-        valid=valid && !options.target && options.testMode && !storage.empty() && !suffix.empty() &&
+        valid=valid && !options.target && options.configuration.test_mode && !storage.empty() && !suffix.empty() &&
             !options.probeOutput.empty() && options.probeOutput.is_absolute();
-    return valid && (!options.testMode || options.target || !options.preview.empty())
+    return valid && (!options.configuration.test_mode || options.target || !options.preview.empty())
         && (options.probeOutput.empty() || options.target || !options.preview.empty());
 }
 
 bool BindFixtureStorage(Options& options) {
-    if (!options.testMode || (!options.configuration.storage_directory.empty() && options.preview.empty())) return true;
+    if (!options.configuration.test_mode || (!options.configuration.storage_directory.empty() && options.preview.empty())) return true;
     if (options.probeOutput.empty()) return false;
     const auto parent = std::filesystem::weakly_canonical(
         std::filesystem::absolute(options.probeOutput).parent_path());
     if (!std::filesystem::is_directory(parent)) return false;
-    Handle directory(CreateFileW(parent.c_str(), READ_CONTROL, FILE_SHARE_READ | FILE_SHARE_WRITE,
+    window_sweaters::configuration::Handle directory(CreateFileW(parent.c_str(), READ_CONTROL, FILE_SHARE_READ | FILE_SHARE_WRITE,
         nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr));
-    if (!directory.Get() || directory.Get() == INVALID_HANDLE_VALUE) return false;
+    if (!directory) return false;
     PSECURITY_DESCRIPTOR descriptor{};
     PSID owner{};
-    const auto error = GetSecurityInfo(directory.Get(), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION,
+    const auto error = GetSecurityInfo(directory.get(), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION,
         &owner, nullptr, nullptr, nullptr, &descriptor);
     wchar_t* ownerSid{};
     const bool owned = error == ERROR_SUCCESS && owner && ConvertSidToStringSidW(owner, &ownerSid)
@@ -242,14 +226,14 @@ bool BindFixtureStorage(Options& options) {
     return true;
 }
 
-std::optional<PreviewSelection> ObservePreviewSelection(WindowHandle hwnd) {
+std::optional<WindowSelection> ObservePreviewSelection(WindowHandle hwnd) {
     const auto observation=WindowTracker::Query(reinterpret_cast<HWND>(hwnd));
     Policy policy;
     policy.hostPid=GetCurrentProcessId();
     const auto eligibility=Evaluate(observation,policy);
     if (eligibility!=Eligibility::Eligible && eligibility!=Eligibility::Suppressed) return std::nullopt;
     const auto& window=std::get<AliveWindow>(observation);
-    return PreviewSelection{hwnd,window.identity};
+    return WindowSelection{hwnd,window.identity};
 }
 
 int InspectPreview(WindowHandle hwnd) {
@@ -316,7 +300,6 @@ std::optional<WindowIdentity> SelectFixture(HWND target, FixtureSelectionDiagnos
     }
     if (eligibility != Eligibility::Eligible && eligibility != Eligibility::Suppressed) return std::nullopt;
     const auto& snapshot = std::get<AliveWindow>(observation);
-    if (diagnostic) diagnostic->ordinary=snapshot.ordinaryTopLevel;
     wchar_t title[128]{};
     const auto characters=GetWindowTextW(target, title, static_cast<int>(std::size(title)));
     if (diagnostic) {
@@ -372,7 +355,6 @@ TrackerConfig MakeTrackerConfig(const Options& options) {
     }
     config.excludedClasses = {HostClass, L"WindowSweaters.Overlay", L"WindowSweaters.Settings",
         L"WindowSweaters.Settings.Activation"};
-    config.excludedPids = {GetCurrentProcessId()};
     return config;
 }
 
@@ -418,7 +400,6 @@ public:
         tray_.uCallbackMessage = TrayMessage;
         tray_.hIcon = smallIcon;
         wcscpy_s(tray_.szTip, L"Window Sweaters");
-        startup_.SetSavedPreference(committed_.startup_desired);
         (void)startup_.ReadState();
         visibility_ = std::make_unique<window_sweaters::visibility::NativeVisibility>(window_);
         const auto visibilityStart = visibility_->Start();
@@ -472,7 +453,7 @@ public:
         const auto iconStats = iconWorker_ ? iconWorker_->Statistics() : finalIconStats_;
         const auto resourceStats=graphics_.Resources().Status();
         std::uint64_t commits=0;
-        for (auto const& [hwnd,target]:entries_) { (void)hwnd; commits+=target->overlay.CommitCount(); }
+        for (auto const& target:entries_ | std::views::values) commits+=target->overlay.CommitCount();
         PROCESS_MEMORY_COUNTERS_EX memory{sizeof(memory)};
         const auto memoryObserved=K32GetProcessMemoryInfo(GetCurrentProcess(),
             reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&memory),sizeof(memory));
@@ -565,8 +546,7 @@ public:
             << ", \"visibility_overlay_moves\": " << visibilityStats.overlayMoves << ", \"visibility_error\": " << visibilityStats.lastQueryError << ",\n"
             << "  \"visibility_policy_revision\": " << (visibility_ ? visibility_->Snapshot().Revision() : 0)
             << ", \"visibility_policy_reason\": " << (visibility_ ? static_cast<unsigned>(visibility_->Snapshot().Reason()) : 0)
-            << ", \"visibility_authorized\": " << (entry && entry->visibilityToken &&
-                entry->visibility.CanPublish(VisibilityPolicy(), *entry->visibilityToken) ? "true" : "false") << ",\n"
+            << ", \"visibility_authorized\": " << (entry && MayPublish(*entry) ? "true" : "false") << ",\n"
             << "  \"gpu_uploads\": " << counters_.uploads << ", \"render_errors\": " << counters_.renderErrors << ", \"stale_results\": " << counters_.staleResults << ",\n"
             << "  \"tracker_callbacks\": " << stats.callbacks << ", \"tracker_coalesced\": " << stats.coalesced << ",\n"
             << "  \"tracker_uncertain_queries\": " << stats.uncertainQueries << ", \"tracker_error\": " << stats.lastWin32Error << ",\n"
@@ -788,7 +768,7 @@ private:
     bool TrayCommand(UINT command) {
         if (stopped_) return false;
         if (command == QuitCommand) { Shutdown(); return true; }
-        if (command == SimulateGraphicsFailureCommand && options_.testMode) {
+        if (command == SimulateGraphicsFailureCommand && options_.configuration.test_mode) {
             ++injectedGraphicsFailures_;
             OutputDebugStringW(L"Window Sweaters: fixture injected GPU failure; no driver reset was performed.\n");
             GpuFailure(L"injected fixture graphics failure", DXGI_ERROR_DEVICE_RESET, recovery_.Generation());
@@ -888,8 +868,7 @@ private:
                 auto nextImported=window_sweaters::integration::ImportedAppearance(snapshot.imports,
                     catalogue?catalogue:configuration_.OwnedSnapshot().catalogue,&imported_);
                 auto nextAppearance=window_sweaters::host::MakeAppearance(snapshot,&nextImported);
-                for (auto& [hwnd,entry]:entries_) {
-                    (void)hwnd;
+                for (auto& entry:entries_ | std::views::values) {
                     bool same=false;
                     if (entry->appearance) {
                         auto old=std::get_if<window_sweaters::knitting::TileSpec>(&entry->appearance->result);
@@ -909,12 +888,12 @@ private:
                         entry->appearance->owner=identityDependent?entry->metadata:nullptr;
                         continue;
                     }
-                    AdvanceRenderEpoch(*entry); Hide(*entry); entry->render.Invalidate();
+                    AdvanceRenderEpoch(*entry); Hide(*entry);
                     entry->appearance.reset(); entry->placementPending=entry->state.requestedVisible;
                 }
                 imported_=std::move(nextImported); committed_=snapshot; appearance_=std::move(nextAppearance);
                 metadataGate_.SetConfigurationRevision(committed_.revision);
-                for (auto& [hwnd,entry]:entries_) { (void)hwnd; entry->metadataPending=false; }
+                for (auto& entry:entries_ | std::views::values) entry->metadataPending=false;
                 PublishApplications(); probeDirty_=true; return;
             }
         }
@@ -926,10 +905,8 @@ private:
         if (appearanceOnly==committed_) {
             const auto previous=committed_.eligibility;
             committed_=snapshot;
-            startup_.SetSavedPreference(committed_.startup_desired);
             metadataGate_.SetConfigurationRevision(committed_.revision);
-            for (auto& [hwnd,entry]:entries_) {
-                (void)hwnd;
+            for (auto& entry:entries_ | std::views::values) {
                 entry->metadataPending=false;
                 if (!entry->metadata) continue;
                 auto known=std::get_if<window_sweaters::applications::AppMetadata>(entry->metadata.get());
@@ -944,7 +921,7 @@ private:
                 ForgetIcon(*entry, true);
                 AdvanceRenderEpoch(*entry);
                 if (!committed_.eligibility.Allows(*entry->metadata)) {
-                    Hide(*entry); ReleaseOverlayContent(*entry); entry->render.Invalidate();
+                    Hide(*entry); ReleaseOverlayContent(*entry);
                 }
                 else entry->placementPending=entry->state.requestedVisible;
             }
@@ -955,20 +932,17 @@ private:
         auto appearance = window_sweaters::host::MakeAppearance(snapshot,&nextImported);
         renderRetries_.clear();
         resourceRetries_.clear();
-        for (auto& [hwnd, entry] : entries_) {
-            (void)hwnd;
+        for (auto& entry : entries_ | std::views::values) {
             ForgetIcon(*entry);
             Hide(*entry);
-            entry->render.Invalidate();
             AdvanceRenderEpoch(*entry);
             entry->appearance.reset();
-            entry->placementPending = false;
         }
         committed_ = snapshot;
         imported_=std::move(nextImported);
         renderRevision_=snapshot.revision;
         metadataGate_.SetConfigurationRevision(committed_.revision);
-        for (auto& [hwnd,entry]:entries_) { (void)hwnd; entry->metadataPending=false; }
+        for (auto& entry:entries_ | std::views::values) entry->metadataPending=false;
         appearance_ = std::move(appearance);
         if (visibility_) ApplyVisibilityPolicy(visibility_->SetPaused(committed_.paused).snapshot);
         else if (contract_) ApplyVisibilityPolicy(contract_->policy.SetPaused(committed_.paused).snapshot);
@@ -984,8 +958,7 @@ private:
         ++counters_.renderErrors;
         renderRetries_.clear();
         resourceRetries_.clear();
-        for (auto& [hwnd, entry] : entries_) {
-            (void)hwnd;
+        for (auto& entry : entries_ | std::views::values) {
             ForgetIcon(*entry);
             Hide(*entry);
             entry->render.Invalidate();
@@ -1045,8 +1018,7 @@ private:
     void ReleaseOverlayDevices() {
         renderRetries_.clear();
         resourceRetries_.clear();
-        for (auto& [hwnd, entry] : entries_) {
-            (void)hwnd;
+        for (auto& entry : entries_ | std::views::values) {
             ForgetIcon(*entry);
             Hide(*entry);
             RetireOverlayRegistration(*entry);
@@ -1087,10 +1059,8 @@ private:
                 ApplyRecovery(recovery_.CompleteInitialization(*update.initialization, result, GraphicsRecovery::Clock::now()));
                 return;
             } else if (action == RecoveryAction::RebuildCurrent) {
-                for (auto& [hwnd, entry] : entries_) {
-                    (void)hwnd;
+                for (auto& entry : entries_ | std::views::values)
                     entry->placementPending = entry->state.requestedVisible && !entry->state.excluded && !committed_.paused;
-                }
                 RetryPlacement();
                 if (stopped_ || update.generation != recovery_.Generation()) return;
             } else if (action == RecoveryAction::NotifyUnavailable) {
@@ -1123,6 +1093,10 @@ private:
         return found != entries_.end() && found->second->state.Matches(target) ? found->second.get() : nullptr;
     }
 
+    bool MayPublish(const Entry& entry) const noexcept {
+        return entry.visibilityToken && entry.visibility.CanPublish(VisibilityPolicy(), *entry.visibilityToken);
+    }
+
     const TrackingModel& Model() const noexcept {
         return contract_ ? contract_->model : tracker_->Model();
     }
@@ -1132,8 +1106,7 @@ private:
     }
 
     void ApplyVisibilityPolicy(const window_sweaters::visibility::PolicySnapshot& policy) {
-        for (auto& [hwnd, entry] : entries_) {
-            (void)hwnd;
+        for (auto& entry : entries_ | std::views::values) {
             const auto transition = entry->visibility.ApplyPolicy(policy);
             if (transition.hide || !policy.MayWork()) Hide(*entry);
             entry->visibilityToken.reset();
@@ -1266,8 +1239,7 @@ private:
         }
     }
 
-    bool Validate(const Action& action) {
-        const WorkToken token{action.target, action.appearanceRevision};
+    bool Validate(WorkToken token) {
         ++counters_.workValidations;
         if (contract_) {
             if (contract_->suppressDuringValidation == token.target) {
@@ -1398,8 +1370,7 @@ private:
         if (contract_) return;
         std::vector<window_sweaters::applications::RunningApplicationWindow> windows;
         windows.reserve(entries_.size());
-        for (auto const& [hwnd,entry]:entries_) {
-            (void)hwnd;
+        for (auto const& entry:entries_ | std::views::values) {
             if (entry->state.excluded) continue;
             auto token=window_sweaters::applications::TargetToken::FromTarget(entry->state.target,committed_.revision);
             if (!token) throw std::runtime_error("Invalid application lifetime");
@@ -1425,8 +1396,7 @@ private:
             entry->metadataPending=false;
             auto previousMetadata=entry->metadata;
             std::size_t retained=0;
-            for (auto const& [hwnd,owner]:entries_) {
-                (void)hwnd;
+            for (auto const& owner:entries_ | std::views::values) {
                 if (owner.get()==entry || !owner->metadata) continue;
                 if (auto known=std::get_if<AppMetadata>(owner->metadata.get())) retained+=known->RetainedBytes();
             }
@@ -1476,8 +1446,7 @@ private:
             changed=true;
         }
         std::size_t budget=8;
-        for (auto& [hwnd,entry]:entries_) {
-            (void)hwnd;
+        for (auto& entry:entries_ | std::views::values) {
             if (!budget || (entry->metadata && GetTickCount64()<entry->nextMetadataQuery) ||
                 entry->metadataPending || entry->state.excluded) continue;
             auto token=TargetToken::FromTarget(entry->state.target,committed_.revision);
@@ -1570,8 +1539,7 @@ private:
             probeDirty_ = true;
         }
         std::size_t budget = 8;
-        for (auto& [hwnd, entry] : entries_) {
-            (void)hwnd;
+        for (auto& entry : entries_ | std::views::values) {
             auto current = CurrentIconToken(*entry);
             if (!current) {
                 if (entry->iconPending) ForgetIcon(*entry);
@@ -1655,7 +1623,7 @@ private:
         const auto geometry = BuildRenderInput(query,
             {committed_.border_width_dip, 8.0});
         const auto input = std::get_if<RenderInput>(&geometry);
-        const WorkToken token{entry.state.target, entry.state.appearanceRevision};
+        const auto token = entry.state.Token();
         const auto current = Model().CurrentSnapshot(token);
         if (!input || !current || !current->visible || current->dpi != input->dpi ||
             current->rect != window_sweaters::host::TrackedRect(input->physicalTargetBounds)) {
@@ -1685,9 +1653,8 @@ private:
         if (!VisibilityAllows(target)) return S_FALSE;
         auto current = Find(target);
         if (stopped_ || !current) return S_FALSE;
-        const Action action{ActionKind::Move, target, current->state.pendingRect, current->state.dpi,
-            current->state.appearanceRevision};
-        if (!Validate(action)) return S_FALSE;
+        const auto token = current->state.Token();
+        if (!Validate(token)) return S_FALSE;
         current = Find(target);
         if (stopped_ || !current) return S_FALSE;
         return MoveCurrent(*current, CurrentGeometry(*current));
@@ -1695,8 +1662,7 @@ private:
 
     // Caller owns the probe and validation; no pumping boundary may separate them from this move.
     HRESULT MoveCurrent(Entry& entry, const std::optional<window_sweaters::geometry::RenderInput>& fresh) {
-        if (!EligibleNow(entry) || !fresh || !entry.visibilityToken ||
-            !entry.visibility.CanPublish(VisibilityPolicy(), *entry.visibilityToken)) {
+        if (!EligibleNow(entry) || !fresh || !MayPublish(entry)) {
             Hide(entry);
             return S_FALSE;
         }
@@ -1753,17 +1719,15 @@ private:
         if (!reuse && !VisibilityAllows(target)) return S_FALSE;
         current = Find(target);
         if (stopped_ || !current || !queue_) return S_FALSE;
-        const Action action{ActionKind::Move, target, current->state.pendingRect, current->state.dpi,
-            current->state.appearanceRevision};
-        if (!Validate(action)) return S_FALSE;
+        const auto token = current->state.Token();
+        if (!Validate(token)) return S_FALSE;
         current = Find(target);
         if (stopped_ || !current || !queue_) return S_FALSE;
         return PrepareCurrent(*current, matched);
     }
 
     HRESULT PrepareCurrent(Entry& entry, std::optional<window_sweaters::geometry::RenderInput>* matched = nullptr) {
-        if (!EligibleNow(entry) || !recovery_.CanRender(recovery_.Generation()) || !entry.visibilityToken ||
-            !entry.visibility.CanPublish(VisibilityPolicy(), *entry.visibilityToken)) {
+        if (!EligibleNow(entry) || !recovery_.CanRender(recovery_.Generation()) || !MayPublish(entry)) {
             Hide(entry);
             return S_FALSE;
         }
@@ -1783,28 +1747,21 @@ private:
             {entry.state.target, entry.renderEpoch}, renderRevision_, recovery_.Generation(), *input,
             std::get<window_sweaters::knitting::TileSpec>(entry.appearance->result));
         const HRESULT result = queue_->Submit(request);
-        if (result == S_OK) {
-            entry.render.pending = request;
-            entry.render.prepared.reset();
-            entry.render.failed.reset();
-            entry.render.retry.reset();
-            entry.placementPending = false;
-        } else {
-            entry.render.pending.reset();
-            entry.render.prepared.reset();
-            if (result == HRESULT_FROM_WIN32(ERROR_NOT_ENOUGH_QUOTA)) {
-                entry.render.retry = request;
-                entry.render.failed.reset();
-                if (!entry.render.retryQueued) {
-                    renderRetries_.push_back(entry.state.target);
-                    entry.render.retryQueued = true;
-                }
-            } else {
-                entry.render.failed = request;
-                entry.render.retry.reset();
-            }
-            entry.placementPending = false;
-            LogError(result == HRESULT_FROM_WIN32(ERROR_NOT_ENOUGH_QUOTA)
+        const bool quota = result == HRESULT_FROM_WIN32(ERROR_NOT_ENOUGH_QUOTA);
+        entry.render.pending.reset();
+        entry.render.prepared.reset();
+        entry.render.failed.reset();
+        entry.render.retry.reset();
+        entry.placementPending = false;
+        if (result == S_OK) entry.render.pending = request;
+        else if (quota) entry.render.retry = request;
+        else entry.render.failed = request;
+        if (quota && !entry.render.retryQueued) {
+            renderRetries_.push_back(entry.state.target);
+            entry.render.retryQueued = true;
+        }
+        if (result != S_OK) {
+            LogError(quota
                 ? L"render queue backpressure; decoration hidden until capacity recovery"
                 : L"render submission rejected; decoration hidden", result == S_FALSE ? E_ABORT : result);
             ++counters_.renderErrors;
@@ -1820,6 +1777,9 @@ private:
             Overlay* overlay;
             std::uint64_t uploadId;
             bool placed{};
+        };
+        const auto owns = [](const Entry* entry, const Prepared& item) {
+            return entry && &entry->overlay == item.overlay && entry->overlay.PreparedUploadId() == item.uploadId;
         };
         const auto uploadFailure = [&](const auto& request, HRESULT result) {
             auto entry = Find(request.token.target);
@@ -1850,40 +1810,28 @@ private:
             const auto stale = [&](const auto& item) {
                 const auto& request = *item.candidate.request;
                 auto entry = Find(request.token.target);
-                if (!entry || &entry->overlay != item.overlay || entry->overlay.PreparedUploadId() != item.uploadId) {
-                    ++counters_.staleResults;
-                    return true;
-                }
+                if (!owns(entry, item)) return true;
                 if (contract_ && contract_->duringPublicationValidation) contract_->duringPublicationValidation();
                 entry = Find(request.token.target);
-                if (!entry || &entry->overlay != item.overlay || entry->overlay.PreparedUploadId() != item.uploadId) {
-                    ++counters_.staleResults;
-                    return true;
-                }
+                if (!owns(entry, item)) return true;
                 const bool eligible = EligibleNow(*entry);
                 entry = Find(request.token.target);
-                if (!entry || &entry->overlay != item.overlay || entry->overlay.PreparedUploadId() != item.uploadId) {
-                    ++counters_.staleResults;
-                    return true;
-                }
+                if (!owns(entry, item)) return true;
                 const auto geometry = CurrentGeometry(*entry);
                 entry = Find(request.token.target);
-                if (!entry || &entry->overlay != item.overlay || entry->overlay.PreparedUploadId() != item.uploadId) {
-                    ++counters_.staleResults;
-                    return true;
-                }
-                const bool current = eligible && geometry && entry->visibilityToken &&
-                    entry->visibility.CanPublish(VisibilityPolicy(), *entry->visibilityToken);
+                if (!owns(entry, item)) return true;
+                const bool current = eligible && geometry && MayPublish(*entry);
                 if (current && Matches(request, *entry, *geometry)) return false;
                 entry->overlay.DiscardUpload();
                 if (!current) Hide(*entry);
-                ++counters_.staleResults;
                 return true;
             };
             std::vector<Prepared> current;
             current.reserve(prepared.size());
-            for (auto& item : prepared)
-                if (!stale(item)) current.push_back(std::move(item));
+            for (auto& item : prepared) {
+                if (stale(item)) ++counters_.staleResults;
+                else current.push_back(std::move(item));
+            }
             prepared = std::move(current);
             current.clear();
             current.reserve(prepared.size());
@@ -1891,15 +1839,13 @@ private:
                 const auto& request = *item.candidate.request;
                 auto entry = Find(request.token.target);
                 const auto geometry = entry ? QueryCurrentGeometry(*entry) : std::nullopt;
-                if (entry && &entry->overlay == item.overlay && entry->overlay.PreparedUploadId() == item.uploadId &&
+                if (owns(entry, item) &&
                     !stopped_ && !committed_.paused && !entry->state.excluded && entry->state.requestedVisible &&
-                    geometry && Matches(request, *entry, *geometry) && entry->visibilityToken &&
-                    entry->visibility.CanPublish(VisibilityPolicy(), *entry->visibilityToken)) {
+                    geometry && Matches(request, *entry, *geometry) && MayPublish(*entry)) {
                     current.push_back({item.candidate, *geometry, item.overlay, item.uploadId});
                     continue;
                 }
-                if (entry && &entry->overlay == item.overlay && entry->overlay.PreparedUploadId() == item.uploadId)
-                    entry->overlay.DiscardUpload();
+                if (owns(entry, item)) entry->overlay.DiscardUpload();
                 ++counters_.staleResults;
             }
             prepared = std::move(current);
@@ -1926,7 +1872,6 @@ private:
             auto completed = std::move(prepared);
             prepared.clear();
             for (auto& item : completed) {
-                item.overlay = nullptr;
                 const auto& request = *item.candidate.request;
                 auto entry = Find(request.token.target);
                 if (!entry || !recovery_.CanRender(request.deviceGeneration)) continue;
@@ -1949,9 +1894,8 @@ private:
                 if (!item.placed || !recovery_.CanRender(request.deviceGeneration)) continue;
                 auto entry = Find(request.token.target);
                 if (!entry) continue;
-                const Action action{ActionKind::Show, request.token.target, request.targetBounds, 0,
-                    entry->state.appearanceRevision};
-                if (!VisibilityAllows(request.token.target) || !Validate(action)) {
+                const auto token = entry->state.Token();
+                if (!VisibilityAllows(request.token.target) || !Validate(token)) {
                     ++counters_.staleResults;
                     continue;
                 }
@@ -1975,41 +1919,32 @@ private:
             const auto& request = *candidate.request;
             auto entry = Find(request.token.target);
             if (!entry || !recovery_.CanRender(request.deviceGeneration)) { ++counters_.staleResults; continue; }
-            const auto geometry = CurrentGeometry(*entry);
-            if (!EligibleNow(*entry) || !geometry || !entry->visibilityToken ||
-                !entry->visibility.CanPublish(VisibilityPolicy(), *entry->visibilityToken)) {
-                Hide(*entry);
-                ++counters_.staleResults;
-                continue;
-            }
-            if (!Matches(request, *entry, *geometry)) { ++counters_.staleResults; continue; }
+            std::optional<window_sweaters::geometry::RenderInput> geometry;
+            const auto admit = [&] {
+                geometry.reset();
+                if (const auto fresh = CurrentGeometry(*entry)) geometry.emplace(*fresh);
+                if (!EligibleNow(*entry) || !geometry || !MayPublish(*entry)) {
+                    Hide(*entry);
+                    ++counters_.staleResults;
+                    return false;
+                }
+                if (!Matches(request, *entry, *geometry)) { ++counters_.staleResults; return false; }
+                return true;
+            };
             const auto prepare = [&] {
                 return entry->overlay.PrepareUpload(candidate.perimeter, NativeRect(geometry->physicalOuterBounds),
                     NativeRect(geometry->clipRelativeToOuter), NativeRect(geometry->targetRelativeToOuter),
                     static_cast<float>(geometry->radiusDip * geometry->deviceScale),
                     static_cast<float>(request.frame.tuckDip * geometry->deviceScale));
             };
+            if (!admit()) continue;
             HRESULT result = prepare();
             if (result == HRESULT_FROM_WIN32(ERROR_NOT_ENOUGH_QUOTA) && !prepared.empty()) {
                 publish();
                 entry = Find(request.token.target);
                 if (!entry || !recovery_.CanRender(request.deviceGeneration)) continue;
-                const auto fresh = CurrentGeometry(*entry);
-                if (!EligibleNow(*entry) || !fresh ||
-                    !entry->visibilityToken || !entry->visibility.CanPublish(VisibilityPolicy(), *entry->visibilityToken)) {
-                    Hide(*entry);
-                    ++counters_.staleResults;
-                    continue;
-                }
-                if (!Matches(request, *entry, *fresh)) { ++counters_.staleResults; continue; }
-                result = entry->overlay.PrepareUpload(candidate.perimeter, NativeRect(fresh->physicalOuterBounds),
-                    NativeRect(fresh->clipRelativeToOuter), NativeRect(fresh->targetRelativeToOuter),
-                    static_cast<float>(fresh->radiusDip * fresh->deviceScale),
-                    static_cast<float>(request.frame.tuckDip * fresh->deviceScale));
-                if (SUCCEEDED(result)) {
-                    prepared.push_back({candidate, *fresh, &entry->overlay, entry->overlay.PreparedUploadId()});
-                    continue;
-                }
+                if (!admit()) continue;
+                result = prepare();
             }
             if (FAILED(result)) {
                 if (window_sweaters::rendering::GraphicsRecovery::IsRecoverable(result)) {
@@ -2044,20 +1979,13 @@ private:
                 ++counters_.staleResults;
                 continue;
             }
-            const Action action{ActionKind::Show, request.token.target, request.targetBounds, 0,
-                entry->state.appearanceRevision};
-            if (!Validate(action)) {
-                if (auto current = Find(request.token.target); current && current->render.pending &&
-                    window_sweaters::host::SamePreparation(*current->render.pending, request))
-                    current->render.pending.reset();
-                ++counters_.staleResults;
-                continue;
-            }
+            const auto token = entry->state.Token();
+            const bool valid = Validate(token);
             entry = Find(request.token.target);
-            if (!entry) { ++counters_.staleResults; continue; }
-            const auto input = CurrentGeometry(*entry);
-            if (entry->render.pending && window_sweaters::host::SamePreparation(*entry->render.pending, request))
+            if (entry && entry->render.pending && window_sweaters::host::SamePreparation(*entry->render.pending, request))
                 entry->render.pending.reset();
+            if (!valid || !entry) { ++counters_.staleResults; continue; }
+            const auto input = CurrentGeometry(*entry);
             if (!EligibleNow(*entry) || !input || !Matches(request, *entry, *input)) {
                 Hide(*entry);
                 ++counters_.staleResults;
@@ -2072,12 +2000,11 @@ private:
             }
             const auto perimeter = std::get<std::shared_ptr<const window_sweaters::rendering::KnitPerimeter>>(ready.outcome);
             if (!VisibilityAllows(request.token.target)) { ++counters_.staleResults; continue; }
-            if (!Validate(action)) { ++counters_.staleResults; continue; }
+            if (!Validate(token)) { ++counters_.staleResults; continue; }
             entry = Find(request.token.target);
             if (!entry) continue;
             const auto publication = CurrentGeometry(*entry);
-            if (!EligibleNow(*entry) || !publication || !Matches(request, *entry, *publication) || !entry->visibilityToken ||
-                !entry->visibility.CanPublish(VisibilityPolicy(), *entry->visibilityToken)) {
+            if (!EligibleNow(*entry) || !publication || !Matches(request, *entry, *publication) || !MayPublish(*entry)) {
                 Hide(*entry);
                 ++counters_.staleResults;
                 continue;
@@ -2132,9 +2059,8 @@ private:
                 RetireRenderRetry(*entry);
                 continue;
             }
-            const Action action{ActionKind::Reorder, target, entry->state.pendingRect,
-                entry->state.dpi, entry->state.appearanceRevision};
-            if (!Validate(action)) {
+            const auto token = entry->state.Token();
+            if (!Validate(token)) {
                 if (auto current = Find(target); current && current->render.retry) {
                     if (!EligibleNow(*current)) RetireRenderRetry(*current);
                     else if (!current->render.retryQueued) {
@@ -2221,6 +2147,7 @@ private:
         for (auto action : actions) {
             if (stopped_ && action.kind != ActionKind::Remove) continue;
             Entry* entry = Find(action.target);
+            const WorkToken token{action.target, action.appearanceRevision};
             if (action.kind == ActionKind::Create) {
                 if (Model().Current(action.target.hwnd) != action.target) {
                     ++counters_.staleActions;
@@ -2233,12 +2160,11 @@ private:
                     entries_.emplace(action.target.hwnd, std::move(created));
                     visibilityOrder_.push_back(action.target);
                 }
-                const WorkToken token{action.target, action.appearanceRevision};
                 if (!Synchronize(*entry, token)) {
                     ++counters_.staleActions;
                     continue;
                 }
-                if (!Validate(action)) { ++counters_.staleActions; continue; }
+                if (!Validate(token)) { ++counters_.staleActions; continue; }
                 entry = Find(action.target);
                 if (!entry) { ++counters_.staleActions; continue; }
                 const HRESULT result = Prepare(action.target);
@@ -2262,7 +2188,6 @@ private:
                 capacityFreed = true;
             } else if (action.kind == ActionKind::Hide) {
                 publish=true;
-                const WorkToken token{action.target, action.appearanceRevision};
                 if (!Synchronize(*entry, token)) {
                     ++counters_.staleActions;
                     continue;
@@ -2273,7 +2198,6 @@ private:
                     RetireRenderRetry(*entry);
                 }
             } else if (action.kind == ActionKind::Move) {
-                const WorkToken token{action.target, action.appearanceRevision};
                 if (!Synchronize(*entry, token)) {
                     ++counters_.staleActions;
                     continue;
@@ -2281,7 +2205,7 @@ private:
                 if (!entry->state.requestedVisible || committed_.paused || entry->state.NeedsDraw()) Hide(*entry);
                 if (!entry->state.requestedVisible) RetireRenderRetry(*entry);
                 if (action.rebuildAppearance && entry->state.requestedVisible && !committed_.paused) {
-                    if (!Validate(action)) { ++counters_.staleActions; continue; }
+                    if (!Validate(token)) { ++counters_.staleActions; continue; }
                     entry = Find(action.target);
                     if (!entry) continue;
                     const HRESULT result = PlaceAndShow(action.target);
@@ -2295,7 +2219,7 @@ private:
                 }
             } else {
                 if (action.kind==ActionKind::Show) publish=true;
-                if (!Validate(action)) {
+                if (!Validate(token)) {
                     if (auto pending = Find(action.target)) pending->placementPending = true;
                     ++counters_.staleActions;
                     continue;
@@ -2316,8 +2240,7 @@ private:
     void RetryPlacement() {
         if (stopped_ || !recovery_.CanRender(recovery_.Generation())) return;
         std::vector<Action> retry;
-        for (const auto& [hwnd, entry] : entries_) {
-            (void)hwnd;
+        for (const auto& entry : entries_ | std::views::values) {
             if (entry->placementPending && entry->state.requestedVisible
                 && EligibleNow(*entry)) {
                 retry.push_back({ActionKind::Reorder, entry->state.target, entry->state.pendingRect,
@@ -2335,6 +2258,11 @@ private:
         Shutdown();
     }
 
+    void StopMetadataWorker() {
+        for (auto const& retirement:metadataWorker_->Stop()) metadataGate_.Retire(retirement);
+        metadataWorker_.reset();
+    }
+
     void Shutdown() noexcept {
         if (stopped_) return;
         stopped_ = true;
@@ -2347,8 +2275,7 @@ private:
         if (visibility_) visibility_->Stop();
         startup_.Shutdown();
         if (window_) { KillTimer(window_, ProbeTimer); KillTimer(window_, ConfigurationTimer); KillTimer(window_, RecoveryTimer); KillTimer(window_,TrayRetryTimer); }
-        for (auto& [hwnd, entry] : entries_) {
-            (void)hwnd;
+        for (auto& entry : entries_ | std::views::values) {
             Hide(*entry);
             entry->render.Invalidate();
             entry->placementPending = false;
@@ -2360,10 +2287,7 @@ private:
             finalIconStats_ = iconWorker_->Statistics();
             iconWorker_.reset();
         }
-        if (metadataWorker_) {
-            for (auto const& retirement:metadataWorker_->Stop()) metadataGate_.Retire(retirement);
-            metadataWorker_.reset();
-        }
+        if (metadataWorker_) StopMetadataWorker();
         if (queue_) {
             queue_->Invalidate(renderRevision_, recoveryStop.generation);
             const HRESULT result = queue_->Stop();
@@ -2447,6 +2371,17 @@ private:
     std::uint64_t settingsLaunchAttempts_{};
     DWORD observedSettingsPid_{};
     bool observedSettingsExited_{};
+};
+
+template <typename Callback>
+class Defer final {
+public:
+    explicit Defer(Callback callback) : callback_(std::move(callback)) {}
+    ~Defer() { callback_(); }
+    Defer(const Defer&) = delete;
+    Defer& operator=(const Defer&) = delete;
+private:
+    Callback callback_;
 };
 
 void Host::RunConsumerContracts() {
@@ -2567,10 +2502,7 @@ void Host::RunConsumerContracts() {
         const auto directory=std::filesystem::current_path()/L"out"/L"issue11"/
             (L"startup-consumer-"+std::to_wstring(GetCurrentProcessId()));
         std::filesystem::create_directories(directory);
-        struct Cleanup {
-            std::filesystem::path directory;
-            ~Cleanup() {std::error_code error; std::filesystem::remove_all(directory,error);}
-        } cleanup{directory};
+        const Defer cleanup([&] {std::error_code error; std::filesystem::remove_all(directory,error);});
         auto path=directory/L"startup.png";
         knitting::SavePng({2,2,8,{0xffe02152u,0xff37d0a6u,0,0xffe02152u}},path.c_str());
         auto file=imports::ImportPngFile(path.native());
@@ -2638,6 +2570,10 @@ void Host::RunConsumerContracts() {
         require(SUCCEEDED(host.ApplyBatch(contract.model.Observe(window, Dirty::Lifecycle, 0))),
             "Actual consumer initial Create/Show batch");
     };
+    auto retireWindow = [&](WindowHandle handle) {
+        host.ApplyBatch(contract.model.Observe(DestroyedWindow{handle},Dirty::Lifecycle,GetTickCount64()));
+        windows.erase(handle);
+    };
     auto pump = [&](const auto& complete) {
         const auto deadline = GetTickCount64() + 30000;
         while (!complete() && GetTickCount64() < deadline) {
@@ -2659,8 +2595,7 @@ void Host::RunConsumerContracts() {
         require(complete(), "Actual consumer completes current appearance within deadline");
     };
     auto prepared = [&] {
-        for (const auto& [handle, entry] : host.entries_) {
-            (void)handle;
+        for (const auto& entry : host.entries_ | std::views::values) {
             if (!entry->render.prepared || entry->render.pending || entry->render.retry ||
                 entry->render.failed || entry->render.prepared->configRevision != host.renderRevision_ ||
                 entry->render.prepared->deviceGeneration != host.recovery_.Generation())
@@ -2690,8 +2625,7 @@ void Host::RunConsumerContracts() {
         snapshot.paused = paused;
         snapshot.border_width_dip = width;
         host.ApplyConfiguration(snapshot);
-        for (const auto& [handle, window] : windows) {
-            (void)handle;
+        for (const auto& window : windows | std::views::values) {
             const auto actions = contract.model.Observe(window, Dirty::Appearance, GetTickCount64());
             require(actions.size() == 1 && actions[0].kind == ActionKind::Move &&
                 actions[0].rebuildAppearance, "Stationary shown tracker emits only rebuilding Move");
@@ -2989,15 +2923,7 @@ void Host::RunConsumerContracts() {
             [&](applications::TargetToken const& token) -> applications::MetadataResult {
                 return token.Target().hwnd==19001 || token.Target().hwnd==19002 ? *teamsOwner : *unknownOwner;
             });
-        struct WorkerStop {
-            Host& host;
-            ~WorkerStop() {
-                if (host.metadataWorker_) {
-                    for (const auto& request:host.metadataWorker_->Stop()) host.metadataGate_.Retire(request);
-                    host.metadataWorker_.reset();
-                }
-            }
-        } workerStop{host};
+        const Defer workerStop([&] { if (host.metadataWorker_) host.StopMetadataWorker(); });
         auto& changing=*host.entries_.at(19001);
         host.AdvanceRenderEpoch(changing); host.Hide(changing);
         require(SUCCEEDED(host.PlaceAndShow(changing.state.target)) && changing.render.pending.has_value(),
@@ -3031,8 +2957,7 @@ void Host::RunConsumerContracts() {
             host.counters_.appearanceResolutions==stableResolutions && host.queue_->Status().renderRequests==stableRequests &&
             host::SamePreparation(*changing.render.prepared,refreshed),
             "Same-identity metadata refresh reuses its effective appearance and immutable preparation without churn");
-        for (const auto& request:host.metadataWorker_->Stop()) host.metadataGate_.Retire(request);
-        host.metadataWorker_.reset();
+        host.StopMetadataWorker();
         changing.appearance.reset(); host.AdvanceRenderEpoch(changing); host.Hide(changing);
         contract.nextAppearanceFailure=colorways::ResolutionError::UnknownChart;
         const auto errorsBefore=host.counters_.appearanceErrors;
@@ -3048,10 +2973,7 @@ void Host::RunConsumerContracts() {
         host.PlaceAndShow(changing.state.target); pump(prepared);
         require(changing.render.prepared->tile.chart->semanticId=="google-chrome",
             "New accepted owner binding recovers a prior resolution failure without stale fallback");
-        for (auto handle:{WindowHandle{19001},WindowHandle{19002},WindowHandle{19003}}) {
-            host.ApplyBatch(contract.model.Observe(DestroyedWindow{handle},Dirty::Lifecycle,GetTickCount64()));
-            windows.erase(handle);
-        }
+        for (auto handle:{WindowHandle{19001},WindowHandle{19002},WindowHandle{19003}}) retireWindow(handle);
         appearanceChange(previousConfiguration);
         std::puts("PASS: actual ByApp exe/package authored palettes, stable unknown relaunch, manual override/mode races, target-only async owner epochs and bounded typed resolution failures");
     }
@@ -3082,13 +3004,10 @@ void Host::RunConsumerContracts() {
         const auto mappedEpoch=host.entries_.at(19502)->renderEpoch;
         const auto mappedPreparation=*host.entries_.at(19502)->render.prepared;
         host.iconWorker_=std::make_unique<icon_yarn::PreparationWorker>(icon_yarn::SampleExecutableIcon);
-        struct StopIcons {
-            Host& host;
-            ~StopIcons() {
-                if (host.iconWorker_) { host.iconWorker_->Stop(); host.iconWorker_.reset(); }
-                host.iconGate_.Clear();
-            }
-        } stopIcons{host};
+        const Defer stopIcons([&] {
+            if (host.iconWorker_) { host.iconWorker_->Stop(); host.iconWorker_.reset(); }
+            host.iconGate_.Clear();
+        });
         auto pollUntil=[&](const auto& predicate) {
             const auto deadline=GetTickCount64()+10000;
             while (!predicate() && GetTickCount64()<deadline) { host.PollIcons(); Sleep(5); }
@@ -3153,10 +3072,7 @@ void Host::RunConsumerContracts() {
                 !host.iconGate_.Size() && !host.iconWorker_->Statistics().queries,
                 "Actual Host Stopped admission retires its gate and publishes only typed unavailable sampling state");
             host.iconWorker_.reset();
-            for (const auto handle:{WindowHandle{19503},WindowHandle{19504}}) {
-                host.ApplyBatch(contract.model.Observe(DestroyedWindow{handle},Dirty::Lifecycle,GetTickCount64()));
-                windows.erase(handle);
-            }
+            for (const auto handle:{WindowHandle{19503},WindowHandle{19504}}) retireWindow(handle);
         }
         struct IconLatch {
             std::mutex mutex;
@@ -3194,15 +3110,11 @@ void Host::RunConsumerContracts() {
                         icon_yarn::SampledPalette{0xff719d79u,0xfff6f0deu,0xffedae49u} :
                         icon_yarn::SampledPalette{0xff769cc0u,0xfff6f0deu,0xffedae49u};
                 },limits);
-            struct ReleaseIcons {
-                IconLatch& latch;
-                Host& host;
-                ~ReleaseIcons() {
-                    latch.Release();
-                    if (host.iconWorker_) { host.iconWorker_->Stop(); host.iconWorker_.reset(); }
-                    host.iconGate_.Clear();
-                }
-            } releaseIcons{latch,host};
+            const Defer releaseIcons([&] {
+                latch.Release();
+                if (host.iconWorker_) { host.iconWorker_->Stop(); host.iconWorker_.reset(); }
+                host.iconGate_.Clear();
+            });
             modeAll(contracts::DesignSelection::shared_zigzag);
             add(19510); add(19511);
             const auto slowOwner=appMetadata(L"C:\\Private\\Slow"+std::to_wstring(scenario)+L".exe");
@@ -3281,10 +3193,7 @@ void Host::RunConsumerContracts() {
                 windows.erase(handle);
             }
         }
-        for (const auto handle:{WindowHandle{19501},WindowHandle{19502}}) {
-            host.ApplyBatch(contract.model.Observe(DestroyedWindow{handle},Dirty::Lifecycle,GetTickCount64()));
-            windows.erase(handle);
-        }
+        for (const auto handle:{WindowHandle{19501},WindowHandle{19502}}) retireWindow(handle);
         appearanceChange(previousConfiguration);
         std::puts("PASS: actual hidden Host native PE/WIC-to-GPU icon yarn, cached relaunch, shared per-app colors, out-of-order completion, exclusion/destruction/mode/device fences and no eviction feedback; tracker lifetimes are scripted, not desktop verification");
     }
@@ -3338,10 +3247,7 @@ void Host::RunConsumerContracts() {
                 host.counters_.appearanceResolutions==before.appearanceResolutions &&
                 queueAfter.renderRequests==queueBefore.renderRequests && queueAfter.tileGenerations==queueBefore.tileGenerations,
                 "First personal binding reconciles unchanged Plain/Original cache ownership without unrelated flicker, epoch or draw");
-            for (auto handle:{personalHandle,unrelatedHandle}) {
-                host.ApplyBatch(contract.model.Observe(DestroyedWindow{handle},Dirty::Lifecycle,GetTickCount64()));
-                windows.erase(handle);
-            }
+            for (auto handle:{personalHandle,unrelatedHandle}) retireWindow(handle);
             snapshot=manual; snapshot.revision=host.committed_.revision+1;
             host.ApplyConfiguration(snapshot,std::make_shared<const imports::ImportCatalogue>()); pump(prepared);
         }
@@ -3361,7 +3267,7 @@ void Host::RunConsumerContracts() {
         const auto scratch=std::filesystem::current_path()/L"out"/L"issue11"/L"consumer-imports";
         std::filesystem::create_directories(scratch);
         auto path=scratch/L"literal.png";
-        struct Cleanup { std::filesystem::path path; ~Cleanup() {std::error_code error; std::filesystem::remove_all(path,error);} } cleanup{scratch};
+        const Defer cleanup([&] {std::error_code error; std::filesystem::remove_all(scratch,error);});
         auto read=[&](std::uint32_t argb) {
             knitting::RasterImage image{2,2,8,{argb,0xff37d0a6u,0,argb}};
             knitting::SavePng(image,path.c_str());
@@ -3538,16 +3444,10 @@ void Host::RunConsumerContracts() {
                         applications::UnavailableReason::QueryFailed,applications::QueryStage::Worker,ERROR_ACCESS_DENIED}};
                 return *appA;
             });
-        struct MetadataCleanup {
-            std::function<void()> stop;
-            ~MetadataCleanup() { stop(); }
-        } cleanup{[&] {
+        const Defer cleanup([&] {
             disabling.Release(); reusing.Release();
-            if (host.metadataWorker_) {
-                for (auto const& retirement:host.metadataWorker_->Stop()) host.metadataGate_.Retire(retirement);
-                host.metadataWorker_.reset();
-            }
-        }};
+            if (host.metadataWorker_) host.StopMetadataWorker();
+        });
         add(20004);
         host.PollMetadata();
         require(disabling.Wait() && host.entries_.at(20004)->metadataPending &&
@@ -3663,8 +3563,7 @@ void Host::RunConsumerContracts() {
             unavailableResources.retainedCpuBytes<availableResources.retainedCpuBytes &&
             unavailableResources.estimatedGpuBytes<availableResources.estimatedGpuBytes,
             "Current unavailable owner fails closed and releases actual retained CPU/GPU lease");
-        for (auto const& retirement:host.metadataWorker_->Stop()) host.metadataGate_.Retire(retirement);
-        host.metadataWorker_.reset();
+        host.StopMetadataWorker();
         for (auto handle:{WindowHandle{20004},WindowHandle{20005},WindowHandle{20006},WindowHandle{20009}}) {
             require(SUCCEEDED(host.ApplyBatch(contract.model.Observe(DestroyedWindow{handle},Dirty::Lifecycle,GetTickCount64()))),
                 "Retire private metadata-worker fixture lifetime");
@@ -3828,11 +3727,12 @@ void Host::RunConsumerContracts() {
     require(host.PlaceAndShow(publicationTarget) == S_FALSE && !host.entries_.at(10001)->presentationVisible,
         "Pumping shared desktop probe rejects old prepared configuration before Show");
     pump(prepared);
-    contract.duringVisibilityProbe = [&] {
+    const auto resizeDuringProbe = [&] {
         windows.at(10001).rect.right += 10;
         contract.geometry.at(10001).physicalTargetBounds.right += 10;
         host.ApplyBatch(contract.model.Observe(windows.at(10001), Dirty::Geometry, GetTickCount64()));
     };
+    contract.duringVisibilityProbe = resizeDuringProbe;
     require(host.PlaceAndShow(publicationTarget) == S_FALSE && !host.entries_.at(10001)->presentationVisible,
         "Pumping shared desktop probe rejects same-lifetime resize before Show");
     host.ApplyBatch(contract.model.Observe(windows.at(10001), Dirty::Settlement, GetTickCount64() + 300));
@@ -3852,11 +3752,7 @@ void Host::RunConsumerContracts() {
         }
     };
     resubmit();
-    contract.duringVisibilityProbe = [&] {
-        windows.at(10001).rect.right += 10;
-        contract.geometry.at(10001).physicalTargetBounds.right += 10;
-        host.ApplyBatch(contract.model.Observe(windows.at(10001), Dirty::Geometry, GetTickCount64()));
-    };
+    contract.duringVisibilityProbe = resizeDuringProbe;
     {
         const auto before = host.counters_;
         drainUntilProbe();
@@ -3910,7 +3806,7 @@ void Host::RunConsumerContracts() {
         "Tile preparation and WIC errors cannot start shared GPU recovery");
     require(host.queue_->Submit(obsoleteRequest) == S_OK, "Queue actual old-generation worker input before injected fault");
     host.entries_.at(10001)->render.pending = obsoleteRequest;
-    options.testMode = true;
+    options.configuration.test_mode = true;
     contract.failDeviceInitializations = 2;
     require(host.TrayCommand(SimulateGraphicsFailureCommand) &&
         host.recovery_.State() == RecoveryState::Recovering &&
@@ -3932,8 +3828,7 @@ void Host::RunConsumerContracts() {
     host.ApplyConfiguration(pausedDuringRecovery);
     host.ApplyBatch(contract.model.Observe(windows.at(10001), Dirty::Appearance, GetTickCount64()));
     add(10066);
-    host.ApplyBatch(contract.model.Observe(DestroyedWindow{10066}, Dirty::Lifecycle, GetTickCount64()));
-    windows.erase(10066);
+    retireWindow(10066);
     require(host.entries_.size() == 1 && host.entries_.at(10001)->state.target == recoveredTarget,
         "GPU recovery retains tracker identity/configuration and respects destroyed lifetimes");
     for (unsigned attempt = 0; attempt < 3; ++attempt) {
@@ -4420,7 +4315,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
             if (!options.fixtureIdentity) {
                 const auto text=FixtureSelectionJson(reinterpret_cast<WindowHandle>(options.target),false,diagnostic);
                 std::fprintf(stderr,"%s",text.c_str());
-                if (options.testMode && !options.probeOutput.empty() && BindFixtureStorage(options)) {
+                if (options.configuration.test_mode && !options.probeOutput.empty() && BindFixtureStorage(options)) {
                     const auto path=std::filesystem::path(options.probeOutput.wstring()+L".selection.json");
                     std::ofstream output(path,std::ios::binary|std::ios::trunc);
                     output<<text;
@@ -4446,15 +4341,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
             LogError(L"configuration binding before decoration", HRESULT_FROM_WIN32(status.error));
             return status.state == window_sweaters::integration::HostState::invalid_options ? 2 : 5;
         }
-        int exitCode = 0;
-        {
-            Host host(instance, options, configuration);
-            result = host.Initialize();
-            if (FAILED(result)) { LogError(L"host initialization", result); exitCode = 6; }
-            else if (!host.WriteProbe()) { LogError(L"--probe-output write", E_FAIL); exitCode = 7; }
-            else exitCode = host.Run();
-        }
-        return exitCode;
+        Host host(instance, options, configuration);
+        result = host.Initialize();
+        if (FAILED(result)) { LogError(L"host initialization", result); return 6; }
+        if (!host.WriteProbe()) { LogError(L"--probe-output write", E_FAIL); return 7; }
+        return host.Run();
     } catch (const std::exception& error) {
         std::fprintf(stderr, "Window Sweaters: startup failed: %s\n", error.what());
         LogError(L"allocation or file I/O", E_FAIL);

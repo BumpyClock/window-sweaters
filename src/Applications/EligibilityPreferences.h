@@ -10,13 +10,20 @@
 
 namespace window_sweaters::applications {
 
-struct SetApplicationPreference { AppIdentity identity; bool enabled; };
-struct RemoveApplicationPreference { AppIdentity identity; };
+struct SetApplicationPreference {
+    AppIdentity identity; bool enabled;
+    bool operator==(const SetApplicationPreference&) const = default;
+};
+struct RemoveApplicationPreference {
+    AppIdentity identity;
+    bool operator==(const RemoveApplicationPreference&) const = default;
+};
 using ApplicationPreferenceEdit = std::variant<SetApplicationPreference, RemoveApplicationPreference>;
 struct EligibilityMutation {
     std::optional<bool> defaultEnabled;
     bool clearExceptions{};
     std::vector<ApplicationPreferenceEdit> edits;
+    bool operator==(const EligibilityMutation&) const = default;
 };
 enum class PreferenceMutationError { TooManyExceptions, DuplicateIdentityEdit };
 

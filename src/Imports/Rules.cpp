@@ -27,7 +27,6 @@ int Hex(char value) {
     return -1;
 }
 bool Prefix(std::wstring_view alias, std::string_view prefix) {
-    // Parsed prefixes are valid UTF-8 and at most 63 bytes.
     std::array<wchar_t, 64> wide{};
     const auto count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
         prefix.data(), static_cast<int>(prefix.size()), wide.data(), static_cast<int>(wide.size()));
@@ -35,7 +34,7 @@ bool Prefix(std::wstring_view alias, std::string_view prefix) {
         CompareStringOrdinal(alias.data(), count, wide.data(), count, TRUE) == CSTR_EQUAL;
 }
 
-} // namespace
+}
 
 namespace detail {
 bool ValidUtf8(std::string_view text) {
@@ -54,7 +53,7 @@ bool ValidChartName(std::string_view name) {
             value == '\\' || value == ':' || value == '#' || value == '=';
     });
 }
-} // namespace detail
+}
 
 Result<ParsedRules> ParseRules(std::string_view document) {
     return detail::CheckedAllocation<ParsedRules>([&]() -> Result<ParsedRules> {
@@ -188,4 +187,4 @@ Result<RuleImportPlan> PlanRuleImport(
     });
 }
 
-} // namespace window_sweaters::imports
+}

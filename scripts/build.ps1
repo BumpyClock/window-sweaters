@@ -47,38 +47,29 @@ $output = Join-Path $outputRoot "$Platform\$Configuration"
 $receipt = Join-Path $output 'native-build-report.json'
 if (Test-Path -LiteralPath $receipt) { Remove-Item -LiteralPath $receipt }
 $target = if ($Rebuild) { 'Rebuild' } else { 'Build' }
-$project = Join-Path $root 'src\Host\WindowSweaters.Host.vcxproj'
-& $MSBuild $project /nologo /m /verbosity:minimal "/t:$target" @properties
-if ($LASTEXITCODE -ne 0) { throw "Host build failed: $LASTEXITCODE" }
-$settings = Join-Path $root 'src\Settings\WindowSweaters.Settings.vcxproj'
-& $MSBuild $settings /nologo /m /verbosity:minimal "/t:$target" @properties
-if ($LASTEXITCODE -ne 0) { throw "Settings build failed: $LASTEXITCODE" }
-if ($IncludeFixture) {
-    $fixture = Join-Path $root 'tests\Fixture\Fixture.vcxproj'
-    if (-not (Test-Path -LiteralPath $fixture)) { throw "Fixture project not found: $fixture" }
-    & $MSBuild $fixture /nologo /m /verbosity:minimal "/t:$target" @properties
-    if ($LASTEXITCODE -ne 0) { throw "Fixture build failed: $LASTEXITCODE" }
-}
-if ($IncludeContractTests) {
-    foreach ($path in @('tests\Configuration\WindowSweaters.Configuration.Tests.vcxproj',
-        'tests\Applications\ApplicationsTests.vcxproj',
-        'tests\Integration\ConfigurationHostTests.vcxproj',
-        'src\Host\HostAppearanceTests.vcxproj',
-        'tests\IconYarn\IconYarnTests.vcxproj',
-        'tests\Knitting\WindowSweaters.Knitting.Tests.vcxproj',
-        'tests\Rendering\RenderQueueTests.vcxproj',
-        'tests\Rendering\GraphicsRecoveryTests.vcxproj',
-        'tests\Visibility\VisibilityTests.vcxproj',
-        'tests\Fixture\HostProbeTests.vcxproj')) {
-        & $MSBuild (Join-Path $root $path) /nologo /m /verbosity:minimal "/t:$target" @properties
-        if ($LASTEXITCODE -ne 0) { throw "Contract project '$path' build failed: $LASTEXITCODE" }
+$projects = @(
+    @{ Path = 'src\Host\WindowSweaters.Host.vcxproj'; Failure = 'Host build failed' }
+    @{ Path = 'src\Settings\WindowSweaters.Settings.vcxproj'; Failure = 'Settings build failed' }
+    if ($IncludeFixture) { @{ Path = 'tests\Fixture\Fixture.vcxproj'; Failure = 'Fixture build failed'; Missing = 'Fixture project not found' } }
+    if ($IncludeContractTests) {
+        @('tests\Configuration\WindowSweaters.Configuration.Tests.vcxproj',
+            'tests\Applications\ApplicationsTests.vcxproj',
+            'tests\Integration\ConfigurationHostTests.vcxproj',
+            'src\Host\HostAppearanceTests.vcxproj',
+            'tests\IconYarn\IconYarnTests.vcxproj',
+            'tests\Knitting\WindowSweaters.Knitting.Tests.vcxproj',
+            'tests\Rendering\RenderQueueTests.vcxproj',
+            'tests\Rendering\GraphicsRecoveryTests.vcxproj',
+            'tests\Visibility\VisibilityTests.vcxproj',
+            'tests\Fixture\HostProbeTests.vcxproj') | ForEach-Object { @{ Path = $_; Failure = "Contract project '$_' build failed" } }
     }
-}
-if ($IncludeTrackingTests) {
-    $tracking = Join-Path $root 'tests\Tracking\TrackingTests.vcxproj'
-    if (-not (Test-Path -LiteralPath $tracking)) { throw "Tracking test project not found: $tracking" }
-    & $MSBuild $tracking /nologo /m /verbosity:minimal "/t:$target" @properties
-    if ($LASTEXITCODE -ne 0) { throw "Tracking test build failed: $LASTEXITCODE" }
+    if ($IncludeTrackingTests) { @{ Path = 'tests\Tracking\TrackingTests.vcxproj'; Failure = 'Tracking test build failed'; Missing = 'Tracking test project not found' } }
+)
+foreach ($entry in $projects) {
+    $project = Join-Path $root $entry.Path
+    if ($entry['Missing'] -and -not (Test-Path -LiteralPath $project)) { throw "$($entry['Missing']): $project" }
+    & $MSBuild $project /nologo /m /verbosity:minimal "/t:$target" @properties
+    if ($LASTEXITCODE -ne 0) { throw "$($entry.Failure): $LASTEXITCODE" }
 }
 $after = & (Join-Path $root 'packaging\Get-SourceInventory.ps1') -Root $root
 if (($before | ConvertTo-Json -Depth 4 -Compress) -ne ($after | ConvertTo-Json -Depth 4 -Compress)) {

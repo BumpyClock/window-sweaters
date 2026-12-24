@@ -29,7 +29,6 @@ struct NativeStats {
     std::uint64_t overlayMoves{};
     HRESULT lastQueryError{S_OK};
     HRESULT desktopStatus{E_UNEXPECTED};
-    DWORD lastRegistrationError{};
 };
 
 // Receiver thread only; receiver must be a hidden top-level HWND, not HWND_MESSAGE.

@@ -39,7 +39,6 @@ public:
     std::future<MutationResult> SubmitLocal(bool paused, float width, std::uint64_t expected_revision);
     std::future<MutationResult> SubmitLocal(contracts::Configuration const& expected);
     std::future<MutationResult> SubmitEligibility(applications::EligibilityMutation mutation,std::uint64_t expected_revision);
-    std::future<MutationResult> SubmitImport(contracts::ImportMutation mutation,std::uint64_t expected_revision);
     std::wstring Endpoint() const;
 private:
     struct Impl;

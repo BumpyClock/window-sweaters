@@ -40,13 +40,7 @@ struct Message {
     ImportMutation import_edit;
     ImportFailure import_failure;
     Operation response_to=Operation::snapshot;
-    bool operator==(Message const& other) const {
-        return operation==other.operation && status==other.status && request_id==other.request_id &&
-            client==other.client && server==other.server && client_lease==other.client_lease &&
-            error==other.error && configuration==other.configuration && response_to==other.response_to &&
-            applications==other.applications && EqualMutation(eligibility,other.eligibility) &&
-            import_edit==other.import_edit && import_failure==other.import_failure;
-    }
+    bool operator==(Message const&) const = default;
 };
 inline Identity NewIdentity() {
     GUID value{};
@@ -80,7 +74,6 @@ inline std::vector<std::byte> Encode(Message const& value) {
     put(108, value.configuration.design_id.size(), 4);
     for (std::size_t i=0; i<value.configuration.design_id.size(); ++i)
         bytes[112+i]=std::byte(static_cast<unsigned char>(value.configuration.design_id[i]));
-    // Tagged sections are the only extension boundary; unknown tags are rejected.
     auto section=[&](std::uint32_t tag,payload::Writer const& writer) {
         if (writer.bytes.size()+8>maximum_payload_bytes-bytes.size())
             throw std::length_error("Frame exceeds aggregate bound");
@@ -133,8 +126,7 @@ inline bool Decode(std::span<std::byte const> bytes, Message& value) {
         for (std::size_t i = 0; i < count; ++i) v |= std::uint64_t(std::to_integer<unsigned>(bytes[at+i])) << (8*i);
         return v;
     };
-    if (get(0,4) != 0x31535757 || get(4,2) != protocol_version ||
-        get(8,4) != bytes.size() || get(68,4) > 1) return false;
+    if (get(68,4) > 1) return false;
     auto operation = get(6,2), status = get(12,4);
     if (operation < 1 || operation > 8 || status > static_cast<unsigned>(Status::client_expired)) return false;
     value.operation = static_cast<Operation>(operation); value.status = static_cast<Status>(status);

@@ -1,7 +1,7 @@
 # Visibility integration contract
 
-This module implements the native and pure portion of issue #13. It does not wire
-the host or establish Windows desktop/lock/sleep acceptance.
+This module implements the native and pure portion of issue #13. It does not
+establish Windows desktop/lock/sleep acceptance.
 
 ## Native owner
 
@@ -112,14 +112,13 @@ HWND reuse by themselves.
 The native current-pair path does not call `GetWindowDesktopId` for the overlay.
 It checks stable target GUID/current membership and repeated overlay current
 membership, plus current policy, target identity, and overlay registration epoch.
-It returns `OverlayAssociation::CurrentDesktopVerified`,
-`overlayDesktopCapability == NotQueried`, and an empty `overlayDesktop`.
+It returns `OverlayAssociation::CurrentDesktopVerified`.
 
 For a current target with an off-current overlay, the native adapter queries the
-overlay GUID only because association might require a move. A supported GUID is
-returned explicitly with capability `Available`. `TYPE_E_ELEMENTNOTFOUND` means
-that this GUID lookup is unsupported for that window; capability `Unsupported`
-and `RecreateRequired` request host-owned overlay replacement. Other failures
+overlay GUID only because association might require a move. A supported GUID
+that differs from the target's yields `Mismatched`. `TYPE_E_ELEMENTNOTFOUND` means
+that this GUID lookup is unsupported for that window; `RecreateRequired`
+requests host-owned overlay replacement. Other failures
 remain uncertain. Off-desktop targets are always suppressed. No failed lookup
 becomes a fabricated GUID or `Matching`.
 

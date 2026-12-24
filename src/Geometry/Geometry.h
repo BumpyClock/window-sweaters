@@ -81,7 +81,6 @@ enum class GeometryFailure : std::uint8_t {
     DimensionLimit, AllocationLimit, InvalidCornerEligibility
 };
 
-// Renderer shadow reach (offset plus blur) must stay within this margin.
 constexpr std::uint32_t ShadowMarginPixels(std::uint32_t paddingPixels) noexcept {
     return paddingPixels / 2u + paddingPixels % 2u;
 }
@@ -90,7 +89,6 @@ struct RenderInput {
     const PhysicalRect physicalTargetBounds;
     const PhysicalRect physicalOuterBounds;
     const PhysicalRect clipRelativeToOuter;
-    // Subtract content using radiusDip * deviceScale; a square cut is wrong for rounded targets.
     const PhysicalRect targetRelativeToOuter;
     const double widthDip;
     const double radiusDip;
