@@ -149,4 +149,4 @@ $finalReceipt = & (Join-Path $PSScriptRoot 'Test-NativeBuild.ps1') -Platform $Pl
 $validationJson = $result | ConvertTo-Json -Depth 4
 & (Join-Path $PSScriptRoot 'Test-PackageBuildBinding.ps1') -ValidationReport ($validationJson | ConvertFrom-Json) -BuildReceipt $finalReceipt -SourceArchive $sourceZip
 $validationJson | Set-Content (Join-Path $ArtifactDirectory 'validation-report.json') -Encoding UTF8
-Write-Host "Validated unsigned $($package.Name): $Platform, Windows 11 22000+, visible Settings, disabled Host startup, runFullTrust only."
+Write-Host "Validated unsigned $($package.Name): $Platform, Windows 11 22000+, visible Settings, startup off by default, runFullTrust only."

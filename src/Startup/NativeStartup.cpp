@@ -2,7 +2,7 @@
 
 #include <windows.h>
 #include <appmodel.h>
-#include <roapi.h>
+#include <combaseapi.h>
 #include <winrt/Windows.ApplicationModel.h>
 #include <winrt/Windows.Foundation.h>
 
@@ -22,15 +22,6 @@ namespace window_sweaters::startup
         using winrt::Windows::ApplicationModel::StartupTaskState;
         using winrt::Windows::Foundation::AsyncStatus;
         using winrt::Windows::Foundation::IAsyncInfo;
-
-        class Apartment final
-        {
-        public:
-            Apartment() { winrt::check_hresult(RoInitialize(RO_INIT_MULTITHREADED)); }
-            ~Apartment() { RoUninitialize(); }
-            Apartment(Apartment const&) = delete;
-            Apartment& operator=(Apartment const&) = delete;
-        };
 
         OsState Translate(StartupTaskState state) noexcept
         {
@@ -101,16 +92,15 @@ namespace window_sweaters::startup
                             identity == ERROR_SUCCESS ? E_UNEXPECTED : HRESULT_FROM_WIN32(identity)});
                         return;
                     }
-                    // MTA usage keeps the apartment alive across async callbacks on other threads.
+                    // Windows picks the callback threads and their apartments, so nothing here may initialize COM on them.
+                    // MTA usage keeps an apartment alive for all of them.
                     winrt::check_hresult(CoIncrementMTAUsage(&mtaCookie_));
-                    Apartment apartment;
                     auto const lookup = StartupTask::GetAsync(TaskId);
                     Track(lookup);
                     lookup.Completed([self = shared_from_this()](auto const& operation, AsyncStatus status)
                     {
                         self->Guard([&]
                         {
-                            Apartment callbackApartment;
                             if (self->Cancelled())
                                 return;
                             if (status == AsyncStatus::Canceled)
@@ -196,7 +186,6 @@ namespace window_sweaters::startup
                 {
                     self->Guard([&]
                     {
-                        Apartment callbackApartment;
                         if (self->Cancelled())
                             return;
                         if (status == AsyncStatus::Canceled)

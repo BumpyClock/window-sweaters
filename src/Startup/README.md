@@ -90,7 +90,8 @@ normal application work, not from the window event callback. Configure the
 consumer's polling cadence outside this module.
 An operation-scoped `CoIncrementMTAUsage` cookie keeps the MTA alive between
 lookup/enable callbacks; its matching decrement happens when the native
-operation is destroyed, after its WinRT references are released.
+operation is destroyed, after its WinRT references are released. Windows
+chooses the callback threads and their apartments, so callbacks never initialize COM.
 
 `CancelPending()` requests cancellation once and retains the active slot until
 terminal completion. Cancellation is best effort: Windows can already have
