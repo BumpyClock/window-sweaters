@@ -196,14 +196,14 @@ std::vector<std::uint8_t> Zlib(std::span<const std::uint8_t> filtered, bool fixe
                 stream[bit / 8] |= static_cast<std::uint8_t>(((value >> i) & 1) << (bit % 8));
             }
         };
-        write(3, 3); // Final fixed-Huffman block.
+        write(3, 3);
         const auto code = [&](unsigned value, unsigned length) {
             for (unsigned i = length; i != 0; --i) write((value >> (i - 1)) & 1, 1);
         };
         for (const auto byte : filtered)
             if (byte <= 143) code(byte + 0x30, 8);
             else code(byte - 144 + 0x190, 9);
-        code(0, 7); // End-of-block symbol256.
+        code(0, 7);
     }
     const auto offset = stream.size();
     stream.resize(offset + 4);

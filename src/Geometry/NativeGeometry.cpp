@@ -118,7 +118,6 @@ WindowQuery QueryWindowGeometry(HWND window) noexcept {
         &nativePreference, sizeof(nativePreference));
     CornerPreference preference{};
     if (preferenceResult == E_INVALIDARG || preferenceResult == E_NOTIMPL) {
-        // Only known capability absence permits conservative square geometry.
         preference = CornerPreference::Unsupported;
     } else if (FAILED(preferenceResult)) {
         return QueryFailure{QueryStatus::CornerPreferenceFailed, preferenceResult};

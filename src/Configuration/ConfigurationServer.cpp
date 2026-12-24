@@ -181,7 +181,6 @@ struct ConfigurationServer::Impl {
                 request.operation!=Operation::startup))
             return {Status::invalid,current.configuration};
         if (request.server!=server) return {Status::wrong_instance,current.configuration};
-        // Only an explicit snapshot handshake admits a client; retired tokens never revive.
         std::unique_lock lease_lock(mutex);
         bool local=request.client==local_client && request.client_lease==0;
         ClientLease* lease=local?nullptr:FindLease(request);

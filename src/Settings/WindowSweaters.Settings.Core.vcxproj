@@ -17,7 +17,6 @@
     </ClCompile>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)'=='Release'"><ClCompile><PreprocessorDefinitions>NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile></ItemDefinitionGroup>
-  <!-- The production native sources are shared without bringing a Host or WinUI dependency into the renderer. -->
   <ItemGroup>
     <ClCompile Include="..\Knitting\knit_math.c"><CompileAs>CompileAsC</CompileAs></ClCompile>
     <ClCompile Include="..\Knitting\KnitTile.cpp"/><ClCompile Include="..\Knitting\Chart.cpp"/><ClCompile Include="..\Rendering\KnitPreparation.cpp"/><ClCompile Include="Preview.cpp"/>

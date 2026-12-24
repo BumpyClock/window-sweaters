@@ -27,7 +27,6 @@ int Hex(char value) {
     return -1;
 }
 bool Prefix(std::wstring_view alias, std::string_view prefix) {
-    // Parsed prefixes are valid UTF-8 and at most 63 bytes.
     std::array<wchar_t, 64> wide{};
     const auto count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
         prefix.data(), static_cast<int>(prefix.size()), wide.data(), static_cast<int>(wide.size()));

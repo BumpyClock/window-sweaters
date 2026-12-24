@@ -27,7 +27,6 @@ struct WorkToken {
     bool operator==(const WorkToken&) const = default;
 };
 
-// Transient source facts, not persistent identities; empty path means unavailable.
 struct IconInput {
     std::string canonicalAppIdentity;
     std::uint64_t iconRevision{};

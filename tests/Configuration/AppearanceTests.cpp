@@ -205,7 +205,6 @@ void ProductionPreview() {
     PreviewViews views;
     settings::Preview worker([&](auto value){views.Add(std::move(value));});
     knitting::TileCache cache;
-    // The 16 DIP band's 8 DIP drop-shadow margin comes out of the 400x140 content.
     rendering::KnitFrameSpec frame; frame.widthDip=384; frame.heightDip=124;
     for (std::size_t i=0;i<designs::ws_design_theme_count();++i) {
         auto theme=designs::ws_design_theme_at(i);

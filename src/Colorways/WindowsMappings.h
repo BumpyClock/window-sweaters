@@ -28,7 +28,6 @@ struct WindowsMapping {
     WindowsLayout layout = WindowsLayout::Exact;
 };
 std::span<const WindowsMapping> WindowsMappings() noexcept;
-// No basename, display-name, substring, shell AUMID, publisher-name or PID matching.
 const WindowsMapping* MatchWindowsApplication(
     const applications::AppIdentity& application, const WindowsInstallRoots& roots) noexcept;
 

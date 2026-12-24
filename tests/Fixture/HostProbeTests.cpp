@@ -152,7 +152,6 @@ void RejectionTest()
     Reject(Replace(kProducerSample, R"("hides": 0,)", ""), "Missing required field is rejected");
     Reject(Replace(kProducerSample, R"("hides": 0,)", R"("hides": 0, "hides": 0,)"),
         "Duplicate required root field is rejected");
-    // Not a raw literal: MSVC can translate \u escapes before raw-string processing.
     Reject(Replace(kProducerSample, "\"design_id\"", "\"design\\u005fid\""), "Escaped root key is rejected");
     Check(ParseHostSnapshot(Replace(kProducerSample, "\"fair-isle\"", "\"fair-\\u00e9\"")).has_value(),
         "Unicode escape in an unknown string is accepted");

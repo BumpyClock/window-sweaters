@@ -27,7 +27,6 @@
       <ExceptionHandling>Sync</ExceptionHandling>
     </ClCompile>
   </ItemDefinitionGroup>
-  <!-- The same configuration implementation has separate CRT ownership and object paths for Host and Settings. -->
   <ItemGroup>
     <ClCompile Include="..\Configuration\ImportState.cpp" />
     <ClCompile Include="..\Imports\Rules.cpp" />

@@ -15,7 +15,6 @@ namespace window_sweaters::colorways {
 
 enum class Basket { Dopamine, Neon, Punch, Wool, Sorbet, Forest, Mono };
 std::span<const std::uint32_t> BasketColors(Basket basket) noexcept;
-// The input is AppIdentity::Key(), never a title, basename, HWND or PID.
 std::uint32_t StableHash(std::wstring_view persistent_key) noexcept;
 std::uint32_t FallbackColor(std::wstring_view persistent_key, Basket basket = Basket::Wool) noexcept;
 
@@ -79,7 +78,6 @@ struct ResolvedAppearance {
 enum class ResolutionError { UnknownTheme, UnknownChart, InvalidColor, InvalidPersonalChart, InvalidBasket };
 using ResolutionResult = std::variant<ResolvedAppearance, ResolutionError>;
 
-// Imports resolve longest-prefix and ambiguity before AppIdentity binding; omitted charts can bind PlainPattern.
 ResolutionResult ResolveAppearance(
     const applications::AppIdentity* application,
     const ResolverSettings& settings,

@@ -37,7 +37,7 @@ namespace window_sweaters::startup
     {
         Outcome outcome{Outcome::Failed};
         OsState state{OsState::Unknown};
-        std::int32_t error{}; // HRESULT; zero does not imply that a request was applied.
+        std::int32_t error{};
     };
     struct Decision
     {

@@ -128,7 +128,6 @@ struct TargetSnapshot {
     bool visible;
 };
 
-// Owner-thread reducer. Observations, not notification names, authorize all actions.
 class TrackingModel final {
 public:
     explicit TrackingModel(Policy policy);

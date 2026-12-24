@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Independent expectations from upstream a49dff52483dafdbe27f972bd271cd28d37cef1c.
-// Row hashes: FNV-1a-64 over literal top-down rows, each followed by '\n'.
 // These fixtures are not written by ImportCatalogue.py.
 #pragma once
 

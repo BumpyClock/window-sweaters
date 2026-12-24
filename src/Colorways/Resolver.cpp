@@ -111,7 +111,6 @@ std::uint32_t StableHash(std::wstring_view key) noexcept {
             const auto low = static_cast<std::uint32_t>(key[i + 1]);
             if (low >= 0xdc00 && low <= 0xdfff) units = 2;
         }
-        // Map complete scalars; never split surrogate pairs.
         std::array<wchar_t, 6> uppercase{};
         const int mapped = LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_UPPERCASE,
             key.data() + i, static_cast<int>(units), uppercase.data(),

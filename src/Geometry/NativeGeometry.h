@@ -10,7 +10,6 @@
 
 namespace window_sweaters::geometry {
 
-// The coordinator remains responsible for target lifetime/generation and reconciliation.
 WindowQuery QueryWindowGeometry(HWND window) noexcept;
 
 }

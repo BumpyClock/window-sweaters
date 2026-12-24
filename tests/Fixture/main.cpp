@@ -920,7 +920,6 @@ bool ValidateLifecycleIdentity(Fixture& fixture, const HostSnapshot& snapshot)
         !snapshot.stopped;
 }
 
-// The overlay extends past the band padding by the drop-shadow margin.
 LONG OverlayInsetPixels(std::uint64_t paddingPixels)
 {
     const auto padding = static_cast<std::uint32_t>(paddingPixels);

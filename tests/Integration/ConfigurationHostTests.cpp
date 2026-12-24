@@ -346,7 +346,6 @@ void BindingCases(std::filesystem::path const& root) {
             std::wstring(argv[4]) == L"--endpoint-suffix" && std::wstring(argv[5]) == options.endpoint_suffix,
         "Test storage and safe endpoint are passed as verified, correctly quoted options");
     LocalFree(argv);
-    // Deliberately do not call LaunchSettings: native tests never open UI.
     host.Quit();
     Require(host.SettingsLaunch().error == ERROR_INVALID_STATE, "A quit host cannot relaunch Settings");
 }

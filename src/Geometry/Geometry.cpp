@@ -22,7 +22,7 @@ constexpr PhysicalRect Intersect(const PhysicalRect& a, const PhysicalRect& b) n
 }
 
 bool AlignedWithWorkArea(const PhysicalRect& target, const PhysicalRect& work) noexcept {
-    // One physical pixel allows DWM edge rounding. This is not proof of Snap.
+    // One physical pixel allows DWM edge rounding.
     return std::abs(static_cast<std::int64_t>(target.left) - work.left) <= 1
         || std::abs(static_cast<std::int64_t>(target.top) - work.top) <= 1
         || std::abs(static_cast<std::int64_t>(target.right) - work.right) <= 1
@@ -135,7 +135,6 @@ GeometryResult BuildRenderInput(const WindowQuery& query, DipStyle style,
     if (!Valid(Intersect(band, area))) return HiddenReason::OutsideClip;
     if (Contains(target, clip)) return HiddenReason::NoExteriorSpace;
 
-    // Bound every factor before multiplying, including the byte stride.
     const auto depth = static_cast<std::uint64_t>(std::ceil((style.widthDip + radius + 2.0) * scale)) + 1
         + static_cast<std::uint64_t>(margin);
     const auto bytes = 4ull * (2ull * width * std::min(depth, height)

@@ -231,7 +231,6 @@ void UnmappedAndSimilarNames() {
 }
 
 void FallbackAndRelaunch() {
-    // Literal outputs independently evaluated from the pinned source with Python integer arithmetic.
     Check(StableHash(L"") == 0xab3e7c0b, "empty identity FNV plus Murmur finalizer");
     Check(StableHash(L"C:\\Tools\\Unknown.exe") == 0x8e66e825, "path FNV plus Murmur finalizer");
     Check(StableHash(L"c:\\TOOLS\\unknown.EXE") == 0x8e66e825, "ASCII case-folded fallback");

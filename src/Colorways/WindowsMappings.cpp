@@ -8,7 +8,6 @@
 
 namespace window_sweaters::colorways {
 namespace {
-// Public documentation reviewed 2026-10-09; facts do not establish installation or running windows.
 constexpr std::string_view teams_package =
     "https://learn.microsoft.com/en-us/microsoftteams/teams-client-vdi-requirements-deploy#remoteapp ; "
     "https://learn.microsoft.com/en-us/troubleshoot/microsoftteams/teams-administration/include-exclude-teams-from-antivirus-dlp";
