@@ -7,7 +7,7 @@
     <ProjectConfiguration Include="Release|x64"><Configuration>Release</Configuration><Platform>x64</Platform></ProjectConfiguration>
   </ItemGroup>
   <PropertyGroup Label="Globals">
-    <ProjectGuid Condition="'$(ProjectGuid)' == ''">{1451D687-A040-4E36-81E4-5D6229B769BB}</ProjectGuid>
+    <ProjectGuid>{1451D687-A040-4E36-81E4-5D6229B769BB}</ProjectGuid>
     <RootNamespace>window_sweaters.startup</RootNamespace>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
@@ -19,10 +19,6 @@
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
   <PropertyGroup>
     <TargetName>WindowSweaters.Startup</TargetName>
-    <StartupRuntimeLibrary Condition="'$(StartupRuntimeLibrary)'=='' and '$(Configuration)'=='Debug'">MultiThreadedDebug</StartupRuntimeLibrary>
-    <StartupRuntimeLibrary Condition="'$(StartupRuntimeLibrary)'==''">MultiThreaded</StartupRuntimeLibrary>
-    <OutDir>$(OutDir)Startup\$(StartupRuntimeLibrary)\</OutDir>
-    <IntDir>$(IntDir)$(StartupRuntimeLibrary)\</IntDir>
     <StartupCppWinRTDir Condition="'$(StartupCppWinRTDir)'=='' and Exists('$(MSBuildThisFileDirectory).packages\Microsoft.Windows.CppWinRT.2.0.240405.15\bin\cppwinrt.exe')">$(MSBuildThisFileDirectory).packages\Microsoft.Windows.CppWinRT.2.0.240405.15\</StartupCppWinRTDir>
     <StartupCppWinRTDir Condition="'$(StartupCppWinRTDir)'=='' and Exists('$(MSBuildThisFileDirectory)..\Settings\.packages\Microsoft.Windows.CppWinRT.2.0.240405.15\bin\cppwinrt.exe')">$(MSBuildThisFileDirectory)..\Settings\.packages\Microsoft.Windows.CppWinRT.2.0.240405.15\</StartupCppWinRTDir>
     <StartupCppWinRTDir Condition="'$(StartupCppWinRTDir)'==''">$(UserProfile)\.nuget\packages\microsoft.windows.cppwinrt\2.0.240405.15\</StartupCppWinRTDir>
@@ -32,9 +28,8 @@
     <ClCompile>
       <ExceptionHandling>Sync</ExceptionHandling>
       <AdditionalIncludeDirectories>$(StartupProjectionDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
-      <RuntimeLibrary Condition="'$(Configuration)'=='Debug'">MultiThreadedDebug</RuntimeLibrary>
-      <RuntimeLibrary Condition="'$(Configuration)'!='Debug'">MultiThreaded</RuntimeLibrary>
-      <RuntimeLibrary Condition="'$(StartupRuntimeLibrary)'!=''">$(StartupRuntimeLibrary)</RuntimeLibrary>
+      <RuntimeLibrary Condition="'$(Configuration)'=='Debug'">MultiThreadedDebugDLL</RuntimeLibrary>
+      <RuntimeLibrary Condition="'$(Configuration)'!='Debug'">MultiThreadedDLL</RuntimeLibrary>
       <Optimization Condition="'$(Configuration)'=='Debug'">Disabled</Optimization>
       <Optimization Condition="'$(Configuration)'!='Debug'">MaxSpeed</Optimization>
       <AdditionalOptions>/bigobj %(AdditionalOptions)</AdditionalOptions>

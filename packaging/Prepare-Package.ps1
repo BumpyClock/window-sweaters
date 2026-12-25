@@ -63,8 +63,8 @@ $intermediate = Split-Path $stagePath -Parent
 $runtimeList = Join-Path $intermediate 'runtime-files.txt'
 $runtimeProperties = @("/p:Platform=$Platform")
 if ($NativeOutputRoot) { $runtimeProperties += "/p:NativeOutputRoot=$outputRoot" }
-& $MSBuild (Join-Path $root 'src\Settings\WindowSweaters.Settings.vcxproj') /nologo /v:q /t:CollectWindowSweatersRuntime /p:Configuration=Release @runtimeProperties "/p:ForceImportAfterCppTargets=$(Join-Path $PSScriptRoot 'CollectRuntime.targets')" "/p:PackageRuntimeList=$runtimeList"
-if ($LASTEXITCODE -ne 0) { throw 'Could not collect the Settings project runtime items.' }
+& $MSBuild (Join-Path $root 'src\App\WindowSweaters.vcxproj') /nologo /v:q /t:CollectWindowSweatersRuntime /p:Configuration=Release @runtimeProperties "/p:ForceImportAfterCppTargets=$(Join-Path $PSScriptRoot 'CollectRuntime.targets')" "/p:PackageRuntimeList=$runtimeList"
+if ($LASTEXITCODE -ne 0) { throw 'Could not collect the app project runtime items.' }
 
 $payload = @{}
 $applicationInputs = @{}
@@ -83,7 +83,7 @@ function Add-Payload([string]$source, [string]$relative, [string]$origin) {
     Copy-Item -LiteralPath $source -Destination $destination
     $payload[$relative] = [ordered]@{ Path = $relative; Origin = $origin; SHA256 = $hash }
 }
-foreach ($exe in @('WindowSweaters.Settings.exe', 'WindowSweaters.Host.exe')) {
+foreach ($exe in @('WindowSweaters.exe')) {
     Add-Payload (Join-Path $output $exe) $exe 'application'
     $applicationInputs[$exe] = $payload[$exe].SHA256
     & (Join-Path $PSScriptRoot 'Remove-PrivateDebugPaths.ps1') -Path (Join-Path $stagePath $exe)
@@ -106,14 +106,14 @@ foreach ($line in $runtimeRows) {
     if ([IO.Path]::GetExtension($relative) -eq '.winmd') { continue }
     $built = Join-Path $output $relative
     if (!(Test-Path -LiteralPath $source -PathType Leaf) -or !(Test-Path -LiteralPath $built -PathType Leaf)) {
-        throw "Missing project runtime output: $relative. Rebuild Settings Release|$Platform."
+        throw "Missing project runtime output: $relative. Rebuild the app for Release|$Platform."
     }
     if ((Get-FileHash -LiteralPath $source).Hash -ne (Get-FileHash -LiteralPath $built).Hash) {
-        throw "Runtime output differs from the pinned dependency: $relative. Rebuild Settings."
+        throw "Runtime output differs from the pinned dependency: $relative. Rebuild the app."
     }
     Add-Payload $built $relative 'WindowsAppSDK project runtime item'
     if ($relative -eq 'resources.pri') {
-        $payload[$relative].Origin = 'Settings generated application resource index'
+        $payload[$relative].Origin = 'Generated application resource index'
         $applicationInputs[$relative] = $payload[$relative].SHA256
     }
 }
@@ -166,8 +166,8 @@ foreach ($relative in @($payload.Keys | Where-Object { $_ -match '(?i)\.(dll|exe
             (Test-Path -LiteralPath (Join-Path "$env:windir\System32" $dependency))) { $kind = 'Windows system DLL (build machine presence only; target architecture/OS untested)' }
         $dependencies += [ordered]@{ Binary = $relative; Dependency = $dependency; Resolution = $kind }
         if ($kind -eq 'unresolved') { throw "Unresolved dependency: $relative -> $dependency" }
-        if ($relative -eq 'WindowSweaters.Host.exe' -and $dependency -match '^(?i)(msvcp|vcruntime|concrt|Microsoft\.UI|Microsoft\.WindowsAppRuntime)') {
-            throw "Host must retain its static CRT and no WinUI dependency: $dependency"
+        if ($relative -eq 'WindowSweaters.exe' -and $dependency -match '^(?i)Microsoft\.(UI|WindowsAppRuntime)') {
+            throw "WinUI must load only when Settings opens: $dependency"
         }
     }
 }
@@ -222,7 +222,7 @@ $report = [ordered]@{
     Channel = $Channel; Name = $Name; Version = $Version; Platform = $Platform
     NativeOutputRoot = $buildReceipt.NativeOutputRoot
     SourceArchive = $sourceName; SourceSHA256 = $sourceHash; SourceFileCount = $sourceFiles.Count
-    Runtime = "Host static native CRT; Settings WindowsAppSDK 2.5.1 self-contained plus app-local v145 $Platform CRT; Windows 11 APIs remain OS dependencies."
+    Runtime = "WindowsAppSDK 2.5.1 self-contained plus app-local v145 $Platform CRT; Windows 11 APIs remain OS dependencies."
     ApplicationInputSHA256 = $applicationInputs
     Payload = @($payload.Values | Sort-Object { $_.Path })
     Dependencies = $dependencies

@@ -1,0 +1,21 @@
+#pragma once
+#include <windows.h>
+
+namespace window_sweaters::configuration {
+class Handle {
+public:
+    explicit Handle(HANDLE value = nullptr) noexcept : value_(value) {}
+    ~Handle() { if (value_ && value_ != INVALID_HANDLE_VALUE) CloseHandle(value_); }
+    Handle(Handle const&) = delete;
+    Handle& operator=(Handle const&) = delete;
+    Handle(Handle&& other) noexcept : value_(other.release()) {}
+    Handle& operator=(Handle&& other) noexcept {
+        if (this != &other) { Handle old(release()); value_ = other.release(); } return *this;
+    }
+    HANDLE get() const noexcept { return value_; }
+    HANDLE release() noexcept { HANDLE value=value_; value_=nullptr; return value; }
+    explicit operator bool() const noexcept { return value_ && value_ != INVALID_HANDLE_VALUE; }
+private:
+    HANDLE value_;
+};
+}

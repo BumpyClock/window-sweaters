@@ -1,7 +1,5 @@
 #include "ImportState.h"
 #include <set>
-#pragma comment(lib,"bcrypt.lib")
-#pragma comment(lib,"windowscodecs.lib")
 
 namespace window_sweaters::configuration {
 using namespace imports;

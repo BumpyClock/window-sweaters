@@ -13,32 +13,28 @@ $root = [IO.Path]::GetFullPath((Split-Path $PSScriptRoot -Parent)).TrimEnd('\')
 if (-not $NoBuild) { & (Join-Path $PSScriptRoot 'build.ps1') -Configuration $Configuration -Platform $Platform -NativeOutputRoot $NativeOutputRoot -NativeIntermediateRoot $NativeIntermediateRoot -IncludeFixture:$Desktop -IncludeTrackingTests -IncludeContractTests }
 $outputRoot = if ($NativeOutputRoot) { [IO.Path]::GetFullPath($NativeOutputRoot).TrimEnd('\') } else { [IO.Path]::GetFullPath((Join-Path $root 'out')).TrimEnd('\') }
 $output = Join-Path $outputRoot "$Platform\$Configuration"
-$hostExe = Join-Path $output 'WindowSweaters.Host.exe'
-if (-not (Test-Path -LiteralPath $hostExe)) { throw "Host artifact not found: $hostExe" }
+$appExe = Join-Path $output 'WindowSweaters.exe'
+if (-not (Test-Path -LiteralPath $appExe)) { throw "App artifact not found: $appExe" }
 if ($Platform -eq 'ARM64' -and [Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne 'Arm64') {
-    Write-Output 'NOT RUN: ARM64 tests require an ARM64 Windows host. Selected ARM64 Host artifact exists; no ARM64 runtime tests executed.'
+    Write-Output 'NOT RUN: ARM64 tests require an ARM64 Windows host. The selected ARM64 app exists; no ARM64 runtime tests executed.'
     return
 }
 foreach ($arguments in @('--help', '--target 0', '--target -1', '--target 18446744073709551616',
     '--unknown', '--help --renderer cpu', '--help --renderer gpu',
     '--test-mode', '--probe-output unused.json', '--target', '--target 1 --target 2',
     '--test-mode --test-mode --target 1', '--integration-contract --target 1',
-    '--storage-dir C:\isolated', '--endpoint-suffix probe',
-    '--test-mode --target 1 --storage-dir relative --endpoint-suffix safe',
-    '--test-mode --target 1 --storage-dir C:\isolated --endpoint-suffix bad.name',
-    '--test-mode --target 1 --storage-dir C:\isolated',
-    '--test-mode --target 1 --endpoint-suffix safe')) {
-    $process = Start-Process -FilePath $hostExe -WindowStyle Hidden -ArgumentList $arguments -PassThru -Wait
+    '--storage-dir C:\isolated', '--test-mode --target 1 --storage-dir relative')) {
+    $process = Start-Process -FilePath $appExe -WindowStyle Hidden -ArgumentList $arguments -PassThru -Wait
     $expected = if ($arguments -eq '--help') { 0 } else { 2 }
     if ($process.ExitCode -ne $expected) { throw "Argument check '$arguments': expected $expected, got $($process.ExitCode)" }
 }
 foreach ($arguments in @('--target 1', '--target 1 --test-mode')) {
-    $process = Start-Process -FilePath $hostExe -WindowStyle Hidden -ArgumentList $arguments -PassThru -Wait
+    $process = Start-Process -FilePath $appExe -WindowStyle Hidden -ArgumentList $arguments -PassThru -Wait
     if ($process.ExitCode -ne 3) { throw "Fixture target check '$arguments': expected 3, got $($process.ExitCode)" }
 }
 $contractOutput = Join-Path $output 'HostContract.stdout.log'
 $contractError = Join-Path $output 'HostContract.stderr.log'
-$contract = Start-Process -FilePath $hostExe -WindowStyle Hidden -ArgumentList '--integration-contract' -PassThru -Wait `
+$contract = Start-Process -FilePath $appExe -WindowStyle Hidden -ArgumentList '--integration-contract' -PassThru -Wait `
     -RedirectStandardOutput $contractOutput -RedirectStandardError $contractError
 if ($contract.ExitCode -ne 0) { throw "Host integration contract failed: $($contract.ExitCode)" }
 Get-Content -LiteralPath $contractOutput
@@ -50,7 +46,7 @@ foreach ($path in @("out\$Platform\$Configuration\WindowSweaters.Configuration.T
     "tests\Applications\build\$Platform\$Configuration\ApplicationsTests.exe",
     "out\$Platform\$Configuration\HostAppearanceTests.exe",
     "out\$Platform\$Configuration\IconYarnTests.exe",
-    "out\$Platform\$Configuration\WindowSweaters.ConfigurationHost.Tests.exe",
+    "out\$Platform\$Configuration\WindowSweaters.StorageOwnership.Tests.exe",
     "out\$Platform\$Configuration\WindowSweaters.Knitting.Tests.exe",
     "out\RenderQueueTests\$Platform\$Configuration\RenderQueueTests.exe",
     "out\GraphicsRecoveryTests\$Platform\$Configuration\GraphicsRecoveryTests.exe",

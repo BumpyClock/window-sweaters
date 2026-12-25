@@ -6,38 +6,71 @@
     <ProjectConfiguration Include="Debug|x64"><Configuration>Debug</Configuration><Platform>x64</Platform></ProjectConfiguration>
     <ProjectConfiguration Include="Release|x64"><Configuration>Release</Configuration><Platform>x64</Platform></ProjectConfiguration>
   </ItemGroup>
-  <PropertyGroup Label="Globals"><ProjectGuid>{14222688-A5CE-4E4E-9EE6-8E7C6C5A6E63}</ProjectGuid><Keyword>Win32Proj</Keyword><RootNamespace>WindowSweaters.Settings</RootNamespace>
+  <PropertyGroup Label="Globals"><ProjectGuid>{14222688-A5CE-4E4E-9EE6-8E7C6C5A6E63}</ProjectGuid><Keyword>Win32Proj</Keyword><RootNamespace>WindowSweaters</RootNamespace>
     <WindowsTargetPlatformMinVersion>10.0.22000.0</WindowsTargetPlatformMinVersion>
     <AppxPackage>false</AppxPackage><AppContainerApplication>false</AppContainerApplication><WindowsPackageType>None</WindowsPackageType><WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
-    <UseWinUI>true</UseWinUI><ApplicationType>Windows Store</ApplicationType><ApplicationTypeRevision>10.0</ApplicationTypeRevision>
+    <UseWinUI>true</UseWinUI>
+    <!-- SettingsThread loads the runtime when Settings is first opened. -->
+    <WindowsAppSdkUndockedRegFreeWinRTInitialize>false</WindowsAppSdkUndockedRegFreeWinRTInitialize>
+    <ApplicationType>Windows Store</ApplicationType><ApplicationTypeRevision>10.0</ApplicationTypeRevision>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props"/>
-  <PropertyGroup Label="Configuration"><ConfigurationType>Application</ConfigurationType><UseDebugLibraries Condition="'$(Configuration)'=='Debug'">true</UseDebugLibraries></PropertyGroup>
+  <PropertyGroup Label="Configuration"><ConfigurationType>Application</ConfigurationType><UseDebugLibraries Condition="'$(Configuration)'=='Debug'">true</UseDebugLibraries><WholeProgramOptimization Condition="'$(Configuration)'=='Release'">true</WholeProgramOptimization></PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props"/>
-  <PropertyGroup><OutDir Condition="'$(NativeOutputRoot)'==''">$(MSBuildThisFileDirectory)..\..\out\$(Platform)\$(Configuration)\</OutDir><IntDir Condition="'$(NativeIntermediateRoot)'==''">$(MSBuildThisFileDirectory)..\..\out\obj\Settings\$(Platform)\$(Configuration)\</IntDir>
-    <TargetName>WindowSweaters.Settings</TargetName><CppWinRTOptimized>true</CppWinRTOptimized><CppWinRTRootNamespaceAutoMerge>false</CppWinRTRootNamespaceAutoMerge>
+  <PropertyGroup><OutDir Condition="'$(NativeOutputRoot)'==''">$(MSBuildThisFileDirectory)..\..\out\$(Platform)\$(Configuration)\</OutDir><IntDir Condition="'$(NativeIntermediateRoot)'==''">$(MSBuildThisFileDirectory)..\..\out\obj\App\$(Platform)\$(Configuration)\</IntDir>
+    <TargetName>WindowSweaters</TargetName><CppWinRTOptimized>true</CppWinRTOptimized><CppWinRTRootNamespaceAutoMerge>false</CppWinRTRootNamespaceAutoMerge>
     <GeneratedFilesDir>$(IntDir)Generated Files\</GeneratedFilesDir>
     <GenerateWindowsMetadata>false</GenerateWindowsMetadata>
   </PropertyGroup>
-  <Import Project="NativePackages.props"/>
+  <Import Project="..\Settings\NativePackages.props"/>
   <ItemDefinitionGroup>
     <ClCompile><WarningLevel>Level4</WarningLevel><ExceptionHandling>Sync</ExceptionHandling><PrecompiledHeader>NotUsing</PrecompiledHeader><AdditionalOptions>/bigobj %(AdditionalOptions)</AdditionalOptions>
       <RuntimeLibrary Condition="'$(Configuration)'=='Debug'">MultiThreadedDebugDLL</RuntimeLibrary><RuntimeLibrary Condition="'$(Configuration)'=='Release'">MultiThreadedDLL</RuntimeLibrary>
     </ClCompile>
-    <Link><SubSystem>Windows</SubSystem><AdditionalDependencies>dxgi.lib;d3d11.lib;user32.lib;advapi32.lib;shell32.lib;ole32.lib;windowsapp.lib;runtimeobject.lib;d2d1.lib;windowscodecs.lib;propsys.lib;uuid.lib;%(AdditionalDependencies)</AdditionalDependencies></Link>
-    <Manifest><AdditionalManifestFiles>app.manifest;%(AdditionalManifestFiles)</AdditionalManifestFiles></Manifest>
+    <Link><SubSystem>Windows</SubSystem><AdditionalDependencies>dxgi.lib;d3d11.lib;dcomp.lib;dwmapi.lib;gdi32.lib;wtsapi32.lib;user32.lib;advapi32.lib;shell32.lib;ole32.lib;windowsapp.lib;runtimeobject.lib;d2d1.lib;windowscodecs.lib;propsys.lib;uuid.lib;%(AdditionalDependencies)</AdditionalDependencies></Link>
+    <Manifest><AdditionalManifestFiles>WindowSweaters.manifest;%(AdditionalManifestFiles)</AdditionalManifestFiles></Manifest>
     <ResourceCompile><AdditionalIncludeDirectories>$(MSBuildThisFileDirectory)..;$(MSBuildThisFileDirectory)..\..\packaging\Assets;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories></ResourceCompile>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)'=='Release'">
     <ClCompile><PreprocessorDefinitions>NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
     <Link><AdditionalOptions>/PDBALTPATH:%_PDB% %(AdditionalOptions)</AdditionalOptions></Link>
   </ItemDefinitionGroup>
-  <ItemGroup><ClCompile Include="SettingsApp.cpp"/><ClCompile Include="Session.cpp"/><ClInclude Include="Session.h"/><ClInclude Include="AppsPresentation.h"/><None Include="packages.config"/><None Include="priconfig.xml"/><Manifest Include="app.manifest"/></ItemGroup>
-  <ItemGroup><ResourceCompile Include="..\AppIcon.rc"/><ClInclude Include="..\AppIcon.h"/></ItemGroup>
-  <ItemGroup><ProjectReference Include="..\Configuration\WindowSweaters.Configuration.vcxproj"><Project>{2D727CBB-89D4-47D2-A630-0212AF370E26}</Project></ProjectReference><ProjectReference Include="WindowSweaters.Settings.Core.vcxproj"><Project>{78D7C86B-22BD-4E54-8C2A-62D180D83711}</Project></ProjectReference></ItemGroup>
   <ItemGroup>
-    <ProjectReference Include="..\Startup\WindowSweaters.Startup.Settings.vcxproj">
-      <Project>{104FAD28-395C-4B46-88E6-62CC4371A8E5}</Project>
+    <ClCompile Include="..\Host\main.cpp"/>
+    <ClCompile Include="..\Host\HostContractTests.cpp"/>
+    <ClCompile Include="..\Settings\SettingsApp.cpp"/>
+    <ClCompile Include="..\Colorways\Resolver.cpp"/>
+    <ClCompile Include="..\Colorways\WindowsMappings.cpp"/>
+    <ClCompile Include="..\IconYarn\Preparation.cpp"/>
+    <ClCompile Include="..\IconYarn\WindowsIcon.cpp"/>
+    <ClCompile Include="..\Rendering\Overlay.cpp"/>
+    <ClCompile Include="..\Rendering\Stacking.cpp"/>
+    <ClCompile Include="..\Rendering\RenderQueue.cpp"/>
+    <ClCompile Include="..\Rendering\GraphicsRecovery.cpp"/>
+    <ClCompile Include="..\Geometry\Geometry.cpp"/>
+    <ClCompile Include="..\Geometry\NativeGeometry.cpp"/>
+    <ClCompile Include="..\Visibility\VisibilityPolicy.cpp"/>
+    <ClCompile Include="..\Visibility\NativeVisibility.cpp"/>
+    <ClCompile Include="..\Tracking\TrackingModel.cpp"/>
+    <ClCompile Include="..\Tracking\WindowTracker.cpp"/>
+    <ClInclude Include="..\Host\OverlayState.h"/>
+    <ClInclude Include="..\Host\RenderState.h"/>
+    <ClInclude Include="..\Host\Appearance.h"/>
+    <ClInclude Include="..\Rendering\Overlay.h"/>
+    <ClInclude Include="..\Rendering\Stacking.h"/>
+    <ClInclude Include="..\Tracking\TrackingModel.h"/>
+    <ClInclude Include="..\Tracking\WindowTracker.h"/>
+    <ClInclude Include="..\Settings\SettingsThread.h"/>
+    <ClInclude Include="..\Settings\AppsPresentation.h"/>
+    <None Include="..\Settings\packages.config"/>
+    <None Include="..\Settings\priconfig.xml"/>
+    <Manifest Include="WindowSweaters.manifest"/>
+  </ItemGroup>
+  <ItemGroup><ResourceCompile Include="..\AppIcon.rc"/><ClInclude Include="..\AppIcon.h"/></ItemGroup>
+  <ItemGroup><ProjectReference Include="..\Configuration\WindowSweaters.Configuration.vcxproj"><Project>{2D727CBB-89D4-47D2-A630-0212AF370E26}</Project></ProjectReference><ProjectReference Include="..\Settings\WindowSweaters.Settings.Core.vcxproj"><Project>{78D7C86B-22BD-4E54-8C2A-62D180D83711}</Project></ProjectReference></ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Startup\WindowSweaters.Startup.vcxproj">
+      <Project>{1451D687-A040-4E36-81E4-5D6229B769BB}</Project>
     </ProjectReference>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets"/>
@@ -61,7 +94,7 @@
     <SettingsPriStage>$(IntDir)ApplicationPriInputs\</SettingsPriStage>
   </PropertyGroup>
   <Target Name="GenerateSettingsApplicationPri" AfterTargets="Build"
-          Inputs="$(OutDir)Microsoft.UI.pri;$(OutDir)Microsoft.UI.Xaml.Controls.pri;$(OutDir)Microsoft.WindowsAppRuntime.pri;$(MSBuildThisFileDirectory)priconfig.xml"
+          Inputs="$(OutDir)Microsoft.UI.pri;$(OutDir)Microsoft.UI.Xaml.Controls.pri;$(OutDir)Microsoft.WindowsAppRuntime.pri;$(MSBuildThisFileDirectory)..\Settings\priconfig.xml"
           Outputs="$(OutDir)resources.pri">
     <Error Condition="!Exists('$(SettingsMakePriExe)')" Text="Windows SDK MakePRI is required to index native WinUI application resources: $(SettingsMakePriExe)"/>
     <ItemGroup>
@@ -72,7 +105,7 @@
     <Copy SourceFiles="@(SettingsFrameworkPri)" DestinationFolder="$(SettingsPriStage)" SkipUnchangedFiles="true"/>
     <!-- Only compiled PRI inputs are scanned. Including loose framework assets
          here would index duplicate NoiseAsset/map paths from the same package. -->
-    <Exec Command="&quot;$(SettingsMakePriExe)&quot; new /pr &quot;$(SettingsPriStage).&quot; /cf &quot;$(MSBuildThisFileDirectory)priconfig.xml&quot; /in &quot;$(TargetName)&quot; /of &quot;$(OutDir)resources.pri&quot; /o"/>
+    <Exec Command="&quot;$(SettingsMakePriExe)&quot; new /pr &quot;$(SettingsPriStage).&quot; /cf &quot;$(MSBuildThisFileDirectory)..\Settings\priconfig.xml&quot; /in &quot;$(TargetName)&quot; /of &quot;$(OutDir)resources.pri&quot; /o"/>
     <ItemGroup><FileWrites Include="$(OutDir)resources.pri;@(SettingsFrameworkPri->'$(SettingsPriStage)%(Filename)%(Extension)')"/></ItemGroup>
   </Target>
 </Project>

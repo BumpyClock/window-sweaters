@@ -1,3 +1,22 @@
 #include "AppIcon.h"
+#include <winver.h>
 
 IDI_WINDOW_SWEATERS ICON "WindowSweaters.ico"
+
+VS_VERSION_INFO VERSIONINFO
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+{
+    BLOCK "StringFileInfo"
+    {
+        BLOCK "040904b0"
+        {
+            VALUE "FileDescription", "Window Sweaters"
+            VALUE "ProductName", "Window Sweaters"
+        }
+    }
+    BLOCK "VarFileInfo"
+    {
+        VALUE "Translation", 0x0409, 1200
+    }
+}

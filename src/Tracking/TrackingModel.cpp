@@ -16,17 +16,13 @@ bool ExcludedClass(const std::wstring& name, const Policy& policy) {
     static constexpr std::array classes{
         L"Progman", L"WorkerW", L"Shell_TrayWnd", L"Shell_SecondaryTrayWnd",
         L"DV2ControlHost", L"tooltips_class32", L"#32768", L"IME", L"MSCTFIME UI",
-        L"WindowSweaters.Host", L"WindowSweaters.Overlay", L"WindowSweaters.Settings",
+        L"WindowSweaters.Host", L"WindowSweaters.Overlay",
     };
     if (std::find(classes.begin(), classes.end(), name) != classes.end()) {
         return true;
     }
-    if (policy.mode == TrackingMode::Production
-        && (name == L"WindowSweaters.TestFixture" || name == L"WindowSweaters.TestFixtureReceiver")) {
-        return true;
-    }
-    return std::find(policy.excludedClasses.begin(), policy.excludedClasses.end(), name)
-        != policy.excludedClasses.end();
+    return policy.mode == TrackingMode::Production
+        && (name == L"WindowSweaters.TestFixture" || name == L"WindowSweaters.TestFixtureReceiver");
 }
 
 }

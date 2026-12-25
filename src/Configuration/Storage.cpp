@@ -1,8 +1,10 @@
 #include "Storage.h"
-#include "Pipe.h"
+#include "ConfigurationRecord.h"
+#include "Handle.h"
 #include <array>
 #include <algorithm>
 #include <bit>
+#include <objbase.h>
 #include <optional>
 #include <shlobj.h>
 
@@ -19,19 +21,12 @@ std::uint32_t Crc(std::span<std::byte const> bytes) noexcept {
     }
     return ~crc;
 }
-void Put(std::span<std::byte> bytes, std::size_t offset, std::uint64_t value, std::size_t count) {
-    for (std::size_t i=0;i<count;++i) bytes[offset+i]=std::byte((value>>(8*i))&255);
-}
-std::uint64_t Get(std::span<std::byte const> bytes, std::size_t offset, std::size_t count) {
-    std::uint64_t value=0;
-    for (std::size_t i=0;i<count;++i) value |= std::uint64_t(std::to_integer<unsigned>(bytes[offset+i]))<<(8*i);
-    return value;
-}
 std::wstring UniqueSuffix() {
-    auto identity=contracts::NewIdentity();
+    GUID value{};
+    if (FAILED(CoCreateGuid(&value))) throw std::runtime_error("Cannot create a unique file suffix");
     constexpr wchar_t hex[]=L"0123456789abcdef";
     std::wstring text;
-    for (auto byte:identity) { text+=hex[byte>>4]; text+=hex[byte&15]; }
+    for (auto byte:std::bit_cast<std::array<std::uint8_t,16>>(value)) { text+=hex[byte>>4]; text+=hex[byte&15]; }
     return text;
 }
 struct ValidatedChartSection {
@@ -105,15 +100,15 @@ LoadedConfiguration LoadRecord(Storage const& storage, std::optional<ValidatedCh
         }
         if (read!=bytes.size()) { result.state=StorageState::corrupt; return result; }
         if (schema>=3 && schema<=7) {
-            contracts::Message decoded;
+            contracts::Configuration decoded;
             if (Get(bytes,0,4)!=0x31435357 ||
-                bytes.size()<12+contracts::frame_size+16+4 ||
+                bytes.size()<12+record_header_size+16+4 ||
                 Get(bytes,bytes.size()-4,4)!=Crc(std::span(bytes).first(bytes.size()-4))) {
                 result.state=StorageState::corrupt; return result;
             }
             const auto frame_length=Get(bytes,12+8,4);
             if (frame_length>contracts::maximum_payload_bytes || frame_length>bytes.size()-16 ||
-                frame_length<contracts::frame_size+16) {
+                frame_length<record_header_size+16) {
                 result.state=StorageState::corrupt; return result;
             }
             std::vector<std::byte> frame(bytes.begin()+12,bytes.begin()+12+static_cast<std::size_t>(frame_length));
@@ -123,35 +118,32 @@ LoadedConfiguration LoadRecord(Storage const& storage, std::optional<ValidatedCh
                     (schema==3 && Get(frame,88,4)>static_cast<unsigned>(contracts::DesignSelection::by_app))) {
                     result.state=StorageState::corrupt; return result;
                 }
-                Put(frame,4,contracts::protocol_version,2);
+                Put(frame,4,record_version,2);
                 Put(frame,64,contracts::configuration_schema,4);
-                const auto append=[&](std::uint32_t tag,contracts::payload::Writer const& section) {
+                const auto append=[&](RecordSection tag,contracts::payload::Writer const& section) {
                     const auto offset=frame.size(); frame.resize(offset+8);
-                    Put(frame,offset,tag,4); Put(frame,offset+4,section.bytes.size(),4);
+                    Put(frame,offset,static_cast<std::uint32_t>(tag),4); Put(frame,offset+4,section.bytes.size(),4);
                     frame.insert(frame.end(),section.bytes.begin(),section.bytes.end());
                 };
-                if (schema<5) { contracts::payload::Writer empty; contracts::payload::Imports(empty,{}); append(6,empty); }
-                if (schema<6) { contracts::payload::Writer startup; startup.Number(0); append(8,startup); }
+                if (schema<5) { contracts::payload::Writer empty; contracts::payload::Imports(empty,{}); append(RecordSection::imports,empty); }
+                if (schema<6) { contracts::payload::Writer startup; startup.Number(0); append(RecordSection::startup,startup); }
                 contracts::payload::Writer base; base.Number(0); base.Number(contracts::default_base_override_argb);
-                append(9,base);
+                append(RecordSection::base_override,base);
                 Put(frame,8,frame.size(),4);
             } else if (Get(frame,64,4)!=schema) {
                 result.state=StorageState::corrupt; return result;
             }
-            if (!contracts::Decode(frame,decoded) ||
-                decoded.operation!=contracts::Operation::snapshot || decoded.request_id ||
-                !contracts::EmptyIdentity(decoded.client) || !contracts::EmptyIdentity(decoded.server) ||
-                decoded.client_lease || decoded.error || decoded.status!=contracts::Status::saved) {
+            if (!DecodeRecord(frame,decoded)) {
                 result.state=StorageState::corrupt; return result;
             }
             if (schema>=5) {
                 auto chart_section=std::span<const std::byte>(bytes).subspan(
                     12+static_cast<std::size_t>(frame_length),bytes.size()-16-static_cast<std::size_t>(frame_length));
-                auto catalogue=RestoreChartSection(chart_section,decoded.configuration.imports,validated);
+                auto catalogue=RestoreChartSection(chart_section,decoded.imports,validated);
                 if (!catalogue) { result.state=StorageState::corrupt; return result; }
                 result.catalogue=std::move(catalogue);
             }
-            result.configuration=std::move(decoded.configuration); return result;
+            result.configuration=std::move(decoded); return result;
         }
         bool legacy=schema==1;
         auto expected_size=legacy?legacy_disk_size:disk_size;
@@ -167,7 +159,8 @@ LoadedConfiguration LoadRecord(Storage const& storage, std::optional<ValidatedCh
         result.configuration.revision=Get(bytes,8,8);
         result.configuration.paused=Get(bytes,16,4)==1;
         result.configuration.border_width_dip=std::bit_cast<float>(static_cast<std::uint32_t>(Get(bytes,20,4)));
-        if (!legacy) {
+        if (legacy) result.configuration.design_selection=contracts::DesignSelection::plain;
+        else {
             if (Get(bytes,24,4)>static_cast<unsigned>(contracts::DesignSelection::by_app)) {
                 result.configuration={}; result.state=StorageState::corrupt; return result;
             }
@@ -209,31 +202,18 @@ std::filesystem::path DefaultStorageDirectory() {
     return result/L"WindowSweaters";
 }
 Storage::Storage(std::filesystem::path directory)
-    : directory_(directory.empty()?DefaultStorageDirectory():std::filesystem::absolute(directory).lexically_normal()) {}
+    : directory_(std::filesystem::absolute(directory).lexically_normal()) {}
 LoadedConfiguration Storage::Load() const noexcept {
     return LoadRecord(*this);
 }
-DWORD Storage::Save(contracts::Configuration const& value, bool explicit_reset) const noexcept {
-    try {
-        auto loaded=Load();
-        if (!explicit_reset) return Save(value,loaded.catalogue);
-        imports::StoredCatalogue empty;
-        empty.revision_high_water=loaded.catalogue->RevisionHighWater();
-        auto restored=imports::RestoreCatalogue(empty);
-        auto catalogue=std::make_shared<const imports::ImportCatalogue>(
-            std::get<imports::ImportCatalogue>(std::move(restored)));
-        auto reset=value; reset.imports={}; DescribeCatalogue(reset.imports,*catalogue);
-        return Save(reset,catalogue,true);
-    } catch (...) { return ERROR_NOT_ENOUGH_MEMORY; }
-}
+DWORD Storage::Save(contracts::Configuration const& value) const noexcept { return Save(value,Load().catalogue); }
 DWORD Storage::Save(contracts::Configuration const& value, CatalogueSnapshot const& catalogue, bool explicit_reset) const noexcept {
     std::filesystem::path staged;
     try {
         if (!contracts::Valid(value) || !catalogue || !ValidImportState(value.imports,*catalogue)) return ERROR_INVALID_DATA;
         auto stored=imports::StoreCatalogue(*catalogue);
         if (std::holds_alternative<imports::Error>(stored)) return ERROR_INVALID_DATA;
-        contracts::Message record; record.configuration=value;
-        auto payload=contracts::Encode(record);
+        auto payload=EncodeRecord(value);
         contracts::payload::Writer writer(maximum_disk_bytes);
         auto& bytes=writer.bytes;
         bytes.resize(12);

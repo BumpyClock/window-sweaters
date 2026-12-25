@@ -5,11 +5,11 @@ tile indexes, cache keys, or renderer output:
 
 | Field | Contract |
 | --- | --- |
-| `revision` | Host-owned committed revision; mutations supply the expected revision |
+| `revision` | Number of the last commit; every saved edit advances it by one |
 | `paused` | Pause decoration |
 | `startup_desired` | Explicit saved start-at-sign-in preference, default Off; independent of effective Windows state |
 | `border_width_dip` | Finite 2–64 DIP, default 16 |
-| `design_selection` | `plain`, `original`, `by_app`, or `shared_zigzag` |
+| `design_selection` | `plain`, `original`, `by_app`, or `shared_zigzag`; default `by_app` |
 | `design_id` | Exact immutable catalogue theme ID, required only for `original` |
 | `stitch_style` | `stockinette`, `rib`, or `garter`; retained plain-stitch preference |
 | `material_style` | `plain` or `raised`; default `raised`, retained plain-material preference |
@@ -26,22 +26,35 @@ pairs are rejected. No truncation, clamping, or unsupported-value upgrade occurs
 Original charts determine their own stitch/material from authored flags; plain
 preferences remain saved for a later return to plain knit.
 
-`ConfigurationServer::SubmitLocal(bool, float, revision)` retains its existing
-pause/width API. The serialized host worker merges only those two values into the
-current appearance **after** the expected-revision check. The overload
-`SubmitLocal(Configuration const&)` submits the appearance fields and preserves
-committed eligibility and personal imports. Changing the design clears the manual
-PNG selection; other appearance edits retain it.
-`SubmitEligibility(mutation, expected_revision)` changes only application preferences.
-Selecting or clearing a PNG also selects plain knit and clears the original
-design ID. Other import operations change only the validated import candidate.
+## Store and edits
 
-The host and both Settings sessions use `contracts::ConfigurationForCommit`
-to determine which fields a saved operation can change and the next revision.
-The host prepares the import catalogue and persists the result. Settings checks
-ordinary saves against the displayed configuration, including any acknowledged
-edits in the same chain. For imports it checks the reply against the submitted
-configuration and accepts catalogue changes from the host.
+`StorageOwnership::Acquire` takes the exclusive writer lock of one directory. It
+rejects isolated directories that overlap the user's profile, and it reports the
+resolved directory when another process already owns it.
+
+`ConfigurationStore` owns the committed configuration of that directory. Borders,
+tray and Settings share one store in one process. Any thread can use them,
+but only the owner stops or destroys the store:
+
+- `Submit(edit)` queues a `ConfigurationEdit` and returns a future. One worker
+  applies edits in order, writes the file, and only then publishes the commit.
+- An edit states a change, not a full configuration. `AppearanceEdit` carries the
+  values before and after, and only the fields that differ are applied. A tray
+  pause and a slider drag therefore never undo each other.
+- `Snapshot()` returns the committed state, storage health and running windows together.
+  `Version()` advances when any of them may have changed, so readers can poll it.
+- `Stop()` saves every accepted edit, then rejects new ones.
+
+A failed write returns `storage_error` with the Win32 code and changes nothing.
+While the file is unreadable, only `ResetEdit` is accepted.
+
+`ConfigurationForCommit` decides which fields each edit can change. Changing the
+design clears the selected PNG. Selecting or clearing a PNG selects plain knit and
+clears the original design ID. Reset keeps the startup preference and the import
+high-water mark.
+
+`EligibilityRevision(identity)` advances when a commit changes whether an observed
+application is decorated. It lets rendering discard only that application's work.
 
 ## Storage and migration
 
@@ -78,7 +91,7 @@ invalid. Reads validate the fixed header and aggregate file limit before allocat
 
 Valid legacy schema-1/32-byte, schema-2/120-byte, and framed schema-3/4/5/6 records
 migrate **in memory only**. Startup and snapshot reads do not rewrite them.
-Schema 1 acquires raised stockinette. Schema 2 retains every appearance field;
+Schema 1 keeps the plain knit it was drawn with and acquires raised stockinette. Schema 2 retains every appearance field;
 both acquire default-on eligibility with no exceptions. Schema 3 retains its
 appearance and application exceptions. Its supported selection values remain
 0–2; a legacy record cannot introduce the new value 3 by changing enum bytes.
@@ -88,8 +101,8 @@ or reconstruct missing revision history.
 Schema 5 retains its complete personal catalogue and bindings. All older schemas
 acquire startup Off in memory, without enabling startup or rewriting the file.
 Schema 6 retains everything; it and all older schemas acquire the base override
-off with the default color. Each framed record must carry the protocol version of
-its schema (schema N uses protocol N+1).
+off with the default color. Each framed record must carry the record version of
+its schema (schema N uses version N+1).
 A successful validated mutation performs the ordinary staged,
 flushed atomic replacement; failed writes retain legacy bytes and committed
 state. Corrupt, unsupported old values, or newer-schema files remain untouched.
@@ -100,72 +113,32 @@ Bounded atomic-replacement retries include `ERROR_UNABLE_TO_REMOVE_REPLACED`
 transient filesystem readers without rewriting user intent, acknowledging a
 failed save or weakening permanent failed-write retention.
 
-## IPC and acknowledgment
+## Record format
 
-Protocol version 8 retains the first 176 appearance bytes and its typed,
-length-framed sections. The byte-mode pipe reads a 12-byte header, validates the
-total bound, then reads exactly that frame. The previous header/request/client/
-server/revision/schema/pause/width offsets are unchanged. Offset 76 now carries
-the actual Win32 storage error in responses (zero in requests), and offset 80
-retains the 64-bit client lease. Appearance fields occupy offsets 88–108 in the
-same semantic order as above; the bounded 64-byte ID occupies offsets 112–175.
-Sections carry eligibility, application snapshots, typed acknowledgments,
-personal-import metadata, import mutations, startup preference and the base
-override (section 9: a 4-byte flag of 0 or 1, then 4-byte ARGB). Required sections are
-operation-specific. Unknown/duplicate sections, unsupported operations, trailing
-data, invalid identities, duplicate edits, bad counts and unchecked lengths
-are rejected. The 1 MiB aggregate limit applies before payload allocation.
-The live endpoint accepts protocol 8 only. Legacy schema decoding exists
-solely for validated disk migration, not an alternate live mutation path.
-The existing three-second I/O budget covers the complete header/body read;
-partial byte progress does not restart the deadline.
-Pending mutations retain the existing 32-command limit and an additional
-4 MiB aggregate serialized charge; saturation returns `busy` without saving.
+`EncodeRecord` and `DecodeRecord` define the record inside the file. Released
+versions wrote the same bytes, and `RecordTests` pins them. The 176-byte header
+holds the appearance fields; bytes 12–55 and 76–87 are reserved and must be zero.
+Length-framed sections follow: eligibility (1), imports (6), startup preference (8)
+and base override (9, a 4-byte flag of 0 or 1, then 4-byte ARGB). All four are
+required. Unknown or duplicate sections, trailing data and lengths outside the
+1 MiB record limit are rejected before allocation.
 
 Identity keys are validated UTF-16: at most 32767 units for normalized absolute
 executable paths or the supported packaged AUMID limit. Preferences have at most
-4096 exceptions and 256 KiB aggregate serialized bytes. Host running metadata
+4096 exceptions and 256 KiB aggregate serialized bytes. Running metadata
 retention is separately limited to 256 KiB; excess becomes a non-mutable
-resource-limit diagnostic. Snapshots contain at most 8192 rows and 4096 running
-windows, with counts, labels, supported-property provenance and failure facts.
-They contain no pixel blobs. Publisher authenticity is not claimed.
+resource-limit diagnostic. Publisher authenticity is not claimed.
 
-Operations include snapshots, appearance mutations, explicit recovery reset,
-eligibility changes, personal imports and startup-preference mutations.
-Startup edits preserve appearance, eligibility and imports; appearance edits
-cannot overwrite the startup preference. All-on/off atomically changes the
-default and clears exceptions; default-only changes retain explicit choices.
-Snapshots include disabled running owners and saved non-running choices.
-Observation generation advances for metadata/lifecycle/count changes even when
-the configuration revision does not change.
-`EligibilityRevision(identity)` is an internal Host fence, not another IPC
-operation or persisted setting. It advances after each durable effective
-decision change for an observed owner. Runtime pins contain only the bounded
-currently running identity set, so coalesced Host snapshots cannot lose a
-disable/re-enable event or invalidate unrelated render work.
-
-Server-instance identity, explicit client admission, bounded 128 client leases,
-request-ID deduplication, and expected-revision checks apply to the **entire**
-configuration. Retired leases cannot readmit old mutations. Only successful durable
-replacement advances the revision or produces `saved`.
-Dedup compares the exact canonical framed request, including identity-key spelling.
-Its retained requests/results are bounded to 256 records and 4 MiB aggregate
-serialized charge. Earlier byte-budget eviction still uses lease high-water
-marks: an evicted successful request cannot be applied again.
-
-Settings retain the exact displayed configuration/server/lease with each
-coalesced request. Only an exact full-configuration acknowledgment extending an
-own revision by one can advance a proven own chain. Foreign refreshes never
-rebase it. The bounded 32-entry chain history retains active roots across more
-than 70 continuous appearance changes.
+All-on/off changes the default and clears exceptions in one commit; default-only
+changes retain explicit choices. The application list includes disabled running
+owners and saved non-running choices.
 
 ## Personal imports
 
-Snapshots carry at most 256 KiB of import metadata and 128 exact application
-bindings, not PNG pixel blobs. The host retains an immutable owned catalogue;
-unchanged observation and geometry checks do not copy or re-decode its 16 MiB
-budget. PNG add/replace operations carry a bounded local path that the host worker
-validates and reads off the event/UI threads.
+Import metadata is limited to 256 KiB and 128 exact application bindings. PNG
+pixels live in an immutable catalogue (16 MiB budget) that readers share without
+copying or decoding again. PNG add/replace edits carry a local path that the store
+worker validates and reads off the event and UI threads.
 
 Rule documents keep their source text and explicit matched/ambiguous/unmatched
 diagnostics. Saved winning bindings use exact `AppIdentity`; restart does not
@@ -173,12 +146,10 @@ opportunistically rebind them. A rule without a chart supplies an explicit plain
 pattern. Imported shadows precede the immutable authored chart, and removing a
 shadow restores the original. Literal PNG yarn colors are never generated colors.
 
-Ordinary design-change and reset acknowledgments account for selection clearing
-and retained revision history before extending the Settings own-commit chain.
 Failed imports and saves retain the previous committed catalogue, configuration,
 and asset revision.
 
-Startup mutation acknowledges only the durable desired preference. The
-Settings-owned StartupTask controller separately reports Windows effective state
-and errors. A failed save after an OS change is reported as a mismatch, not
-silently reversed or presented as a successful saved preference.
+A startup edit records only the saved preference. The StartupTask controller in
+Settings separately reports the effective Windows state and errors. A failed save
+after a Windows change is shown as a mismatch, not silently reversed or presented
+as saved.

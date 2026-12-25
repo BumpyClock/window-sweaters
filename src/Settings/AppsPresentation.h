@@ -12,9 +12,6 @@ namespace window_sweaters::settings {
 inline bool ApplicationPresentationReady(bool loaded,bool hasRoot,double width,double height) noexcept {
     return loaded && hasRoot && width>0 && height>0;
 }
-inline void RetainApplicationPublication(std::optional<AppsConnectionState>& pending,AppsConnectionState const& state) {
-    if (!pending || state.connection.publication_sequence>pending->connection.publication_sequence) pending=state;
-}
 enum class AppItemChange { remove, insert, move };
 enum class AppFocusControl { toggle, remove_choice, defaults };
 inline AppFocusControl FocusAfterApplicationUpdate(AppFocusControl focused,bool ownerPresent,bool choiceVisible) noexcept {

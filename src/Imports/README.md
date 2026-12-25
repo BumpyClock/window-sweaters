@@ -135,8 +135,7 @@ there is no broad exception catch or success fallback in production imports.
    tombstone history: the retained state is one eight-byte scalar. Overflow
    rejects additions/changed-content replacements without wrapping; removal
    and no-content-change edits remain valid.
-6. Serialize candidates through the sole-writer host's versioned mutation
-   contract with expected configuration revision and request deduplication.
+6. Serialize candidates through `ConfigurationStore`, the only writer.
    `StoreCatalogue(candidate)` returns the **complete owned `StoredCatalogue`**:
    original parsed rules, live chart records (ID, semantic name, normalized
    hash revision, numeric content revision, material, validated encoded blob),
@@ -167,7 +166,7 @@ there is no broad exception catch or success fallback in production imports.
    Reject stale host/metadata generations and failed writes using the existing
    owner contract; retain the previous committed catalogue and rendered chart.
 
-The configuration layer supplies schema-7/protocol-8 serialization, typed
+The configuration layer supplies schema-7 serialization, typed
 mutations and immutable owned snapshots. Native Settings uses those operations
 for rule text, PNG add/select/replace/remove, and explicit application colors.
 The renderer consumes copied literal chart cells and persisted content revisions.
@@ -210,7 +209,7 @@ and the exact stable-ID/numeric-revision adapter. They do not execute an icon
 worker or mutate any application.
 
 The module checks establish native codec, local-file, and pure-model behavior.
-Separate configuration/Session tests cover authenticated mutations, atomic saves,
-restart, acknowledged edit chaining, and persistent revision history. Hidden
+Separate configuration/Session tests cover ordered mutations, atomic saves,
+restart, unsaved edit chaining, and persistent revision history. Hidden
 Host checks cover target/asset invalidation and icon/manual/personal precedence.
 Actual Settings interaction and visual import verification remain separate gates.

@@ -298,7 +298,7 @@ void WindowOwnerTests() {
     const std::vector<RunningApplicationWindow> windows{
         {Token(1), Shared(calculator)}, {Token(2), Shared(other)}, {Token(3), Shared(calculator)},
         {Token(4), Shared(unavailable)}, {Token(1), Shared(calculator)}};
-    const auto snapshot = std::get<ApplicationSnapshot>(BuildApplicationSnapshot(disabled, 0, windows));
+    const auto snapshot = std::get<ApplicationSnapshot>(BuildApplicationSnapshot(disabled, windows));
     Check(snapshot.applications.size() == 2 && snapshot.applications[0].windowCount == 2 &&
         snapshot.applications[0].processCount == 1 && !snapshot.applications[0].enabled &&
         snapshot.applications[1].windowCount == 1 && snapshot.applications[1].processCount == 1 &&
@@ -307,7 +307,7 @@ void WindowOwnerTests() {
         "verified and unavailable window owners may coexist in one host process");
     const std::vector<RunningApplicationWindow> duplicateConflict{
         {Token(1), Shared(calculator)}, {Token(1), Shared(other)}};
-    Check(std::get<SnapshotError>(BuildApplicationSnapshot(disabled, 0, duplicateConflict)) ==
+    Check(std::get<SnapshotError>(BuildApplicationSnapshot(disabled, duplicateConflict)) ==
         SnapshotError::ConflictingMetadata, "distinct identities cannot conceal conflict on the same window lifetime");
 }
 
@@ -366,10 +366,10 @@ void SnapshotTests() {
         {Token(1, 20, 100, 1, 5), one}, {Token(2, 20, 100, 2, 5), one},
         {Token(3, 21, 200, 3, 5), one}, {Token(4, 30, 300, 4, 5), failure},
         {Token(5, 30, 300, 5, 5), failure}, {Token(1, 20, 100, 1, 5), one}};
-    auto result = BuildApplicationSnapshot(prefs, 5, windows);
+    auto result = BuildApplicationSnapshot(prefs, windows);
     Check(std::holds_alternative<ApplicationSnapshot>(result), "supported owners join into app snapshot");
     const auto& snapshot = std::get<ApplicationSnapshot>(result);
-    Check(snapshot.configurationRevision == 5 && snapshot.applications.size() == 2,
+    Check(snapshot.applications.size() == 2,
         "running owners and saved nonrunning exceptions joined");
     const auto& row = snapshot.applications[0];
     Check(row.identity == runningIdentity && row.presence == ApplicationPresence::Running &&
@@ -381,23 +381,21 @@ void SnapshotTests() {
         "saved nonrunning exception never gets fabricated live metadata");
     Check(snapshot.unavailableOwners.size() == 1 && snapshot.unavailableOwners[0].windowCount == 2,
         "inaccessible owners represented without persistent guessed binding");
-    Check(std::get<SnapshotError>(BuildApplicationSnapshot(prefs, 6, windows)) == SnapshotError::StaleRevision,
-        "stale app snapshot revision rejected");
     windows.push_back({Token(1, 99, 900, 6, 5), one});
-    Check(std::get<SnapshotError>(BuildApplicationSnapshot(prefs, 5, windows)) ==
+    Check(std::get<SnapshotError>(BuildApplicationSnapshot(prefs, windows)) ==
         SnapshotError::ConflictingWindowLifetime, "HWND reuse cannot mix lifetimes in one snapshot");
     const std::vector<RunningApplicationWindow> missing{{Token(1), {}}};
-    Check(std::get<SnapshotError>(BuildApplicationSnapshot(prefs, 0, missing)) == SnapshotError::MissingMetadata,
+    Check(std::get<SnapshotError>(BuildApplicationSnapshot(prefs, missing)) == SnapshotError::MissingMetadata,
         "unresolved work is not authoritative unavailable metadata");
     const std::vector<RunningApplicationWindow> contradictory{
         {Token(1), one}, {Token(2), Shared(Metadata(L"C:\\Two\\Editor.exe"))}};
-    Check(std::get<SnapshotError>(BuildApplicationSnapshot(prefs, 0, contradictory)) ==
+    Check(std::get<SnapshotError>(BuildApplicationSnapshot(prefs, contradictory)) ==
         SnapshotError::ConflictingMetadata, "contradictory identities for one process fail closed");
     const std::vector<RunningApplicationWindow> uncertain{{Token(1), one}, {Token(1), failure}};
-    Check(std::get<SnapshotError>(BuildApplicationSnapshot(prefs, 0, uncertain)) ==
+    Check(std::get<SnapshotError>(BuildApplicationSnapshot(prefs, uncertain)) ==
         SnapshotError::ConflictingMetadata, "duplicate window cannot conceal conflicting availability");
     const std::vector<RunningApplicationWindow> empty;
-    const auto nonrunning = std::get<ApplicationSnapshot>(BuildApplicationSnapshot(prefs, 5, empty));
+    const auto nonrunning = std::get<ApplicationSnapshot>(BuildApplicationSnapshot(prefs, empty));
     Check(nonrunning.applications.size() == 2 &&
         nonrunning.applications[0].presence == ApplicationPresence::SavedNotRunning,
         "all saved choices remain available after application restart/close");
@@ -605,12 +603,12 @@ void OwnerWorkerTests() {
         "completion pressure delivers second distinct hosted owner and recovers exact gate capacity");
     const std::vector<RunningApplicationWindow> windows{
         {pendingFirst.Token(), deliveredFirst[0].metadata}, {pendingSecond.Token(), deliveredSecond[0].metadata}};
-    const auto snapshot = std::get<ApplicationSnapshot>(BuildApplicationSnapshot(EligibilityPreferences{}, 0, windows));
+    const auto snapshot = std::get<ApplicationSnapshot>(BuildApplicationSnapshot(EligibilityPreferences{}, windows));
     Check(snapshot.applications.size() == 2 && snapshot.applications[0].windowCount == 1 &&
         snapshot.applications[1].windowCount == 1 && snapshot.applications[0].processCount == 1 &&
         snapshot.applications[1].processCount == 1, "worker completions build distinct hosted application snapshot rows");
     std::vector<RunningApplicationWindow> tooMany(4097, windows.front());
-    Check(std::get<SnapshotError>(BuildApplicationSnapshot(EligibilityPreferences{}, 0, tooMany)) ==
+    Check(std::get<SnapshotError>(BuildApplicationSnapshot(EligibilityPreferences{}, tooMany)) ==
         SnapshotError::TooManyWindows, "window-owner snapshot count remains bounded before grouping duplicates");
 }
 

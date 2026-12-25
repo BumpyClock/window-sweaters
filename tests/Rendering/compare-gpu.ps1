@@ -15,7 +15,7 @@ Push-Location $root
 try {
     if (!$NoBuild) {
         foreach ($project in @('tests\IconYarn\IconYarnTests.vcxproj',
-            'src\Host\WindowSweaters.Host.vcxproj', 'tests\Rendering\GpuShaderTests.vcxproj',
+            'src\App\WindowSweaters.vcxproj', 'tests\Rendering\GpuShaderTests.vcxproj',
             'tests\Rendering\RenderQueueTests.vcxproj', 'tests\Rendering\GraphicsRecoveryTests.vcxproj',
             'tests\Knitting\WindowSweaters.Knitting.Tests.vcxproj')) {
             & $MSBuild $project /nologo /m /verbosity:minimal "/p:Configuration=$Configuration" "/p:Platform=$Platform" `
@@ -48,10 +48,10 @@ try {
             Get-ChildItem src\Rendering, src\Knitting, tests\Rendering -File |
                 Get-FileHash -Algorithm SHA256 | Select-Object Path, Hash
             Get-Item src\Host\main.cpp, src\Host\RenderState.h, src\Host\HostContractTests.cpp,
-                src\Host\WindowSweaters.Host.vcxproj |
+                src\App\WindowSweaters.vcxproj |
                 Get-FileHash -Algorithm SHA256 | Select-Object Path, Hash
         )
-        binaryHashes = @(Get-Item (Join-Path $output 'WindowSweaters.Host.exe'), (Join-Path $output 'GpuShaderTests.exe') |
+        binaryHashes = @(Get-Item (Join-Path $output 'WindowSweaters.exe'), (Join-Path $output 'GpuShaderTests.exe') |
             Get-FileHash -Algorithm SHA256 | Select-Object Path, Hash)
     }
     $source | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $artifacts 'source.json') -Encoding utf8
@@ -59,7 +59,7 @@ try {
         & (Join-Path $output $exe)
         if ($LASTEXITCODE) { throw "Test failed: $exe ($LASTEXITCODE)" }
     }
-    $process = Start-Process (Join-Path $output 'WindowSweaters.Host.exe') -WindowStyle Hidden `
+    $process = Start-Process (Join-Path $output 'WindowSweaters.exe') -WindowStyle Hidden `
         -ArgumentList '--integration-contract' -PassThru -Wait `
         -RedirectStandardOutput (Join-Path $artifacts 'gpu-host.stdout.log') `
         -RedirectStandardError (Join-Path $artifacts 'gpu-host.stderr.log')

@@ -1,6 +1,6 @@
 #pragma once
-#include "..\Contracts\Protocol.h"
 #include "ImportState.h"
+#include <windows.h>
 #include <filesystem>
 
 namespace window_sweaters::configuration {
@@ -15,7 +15,7 @@ class Storage {
 public:
     explicit Storage(std::filesystem::path directory);
     LoadedConfiguration Load() const noexcept;
-    DWORD Save(contracts::Configuration const& value, bool explicit_reset = false) const noexcept;
+    DWORD Save(contracts::Configuration const& value) const noexcept;
     DWORD Save(contracts::Configuration const& value, CatalogueSnapshot const& catalogue,
         bool explicit_reset = false) const noexcept;
     std::filesystem::path File() const { return directory_ / L"configuration.bin"; }

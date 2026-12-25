@@ -168,12 +168,11 @@ void EverySuppressionUsesTheSameGate() {
 void UnsupportedAndFixtureIsolation() {
     auto policy = DefaultPolicy();
     policy.excludedPids = {300};
-    policy.excludedClasses = {L"SettingsSurface"};
     std::array windows{Window(1), Window(2), Window(3), Window(4), Window(5), Window(6), Window(7)};
     windows[0].identity.pid = 999;
     windows[1].identity.pid = 300;
     windows[2].className = L"Shell_TrayWnd";
-    windows[3].className = L"SettingsSurface";
+    windows[3].className = L"WindowSweaters.Overlay";
     windows[4].ordinaryTopLevel = false;
     windows[5].className = L"WindowSweaters.TestFixture";
     windows[6].className = L"WindowSweaters.TestFixtureReceiver";

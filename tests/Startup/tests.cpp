@@ -86,19 +86,6 @@ namespace
         std::vector<Request> requests;
     };
 
-    struct FakePreferenceStore
-    {
-        DesiredPreference committed{DesiredPreference::Off};
-        bool fail{};
-        bool Save(DesiredPreference desired) noexcept
-        {
-            if (fail)
-                return false;
-            committed = desired;
-            return true;
-        }
-    };
-
     Completion Take(Controller& controller)
     {
         auto const completion = controller.TakeCompletion();
@@ -165,61 +152,31 @@ namespace
             "Policy disable is not misreported as application-owned");
     }
 
-    void IntentAndSavedPreference()
+    void ReadsAndExplicitChanges()
     {
         auto backend = std::make_shared<FakeBackend>();
-        FakePreferenceStore store{DesiredPreference::On};
-        Controller host(backend, Consumer::HostReadOnly, store.committed);
-        Check(backend->requests.empty(), "Construction with saved On never enables startup");
-        Check(host.GetSnapshot().savedDesired == DesiredPreference::On &&
-            !host.GetSnapshot().lastObservation, "No successful default observation");
-        Check(host.RequestUserChange(DesiredPreference::On, UserIntent::SettingsGesture).status ==
-            SubmissionStatus::ReadOnly, "Host cannot use Settings gesture marker to mutate");
-        Check(host.ReadState().status == SubmissionStatus::Accepted, "Host may read");
+        Controller controller(backend);
+        Check(backend->requests.empty() && !controller.GetSnapshot().lastObservation,
+            "Construction makes no OS request and claims no observation");
+        Check(controller.ReadState().status == SubmissionStatus::Accepted, "Read is accepted");
         backend->Apply(0);
-        auto completion = Take(host);
-        Check(completion.result.state == OsState::Disabled &&
-            host.GetSnapshot().savedDesired == DesiredPreference::On && backend->mutationCalls == 0,
-            "Saved On plus effective Disabled remains distinct on launch/read");
-
-        Controller settings(backend, Consumer::SettingsUserActions, store.committed);
-        Check(settings.RequestUserChange(DesiredPreference::On, UserIntent::None).status ==
-            SubmissionStatus::ExplicitIntentRequired, "No launch/default/reconnect intent can enable");
-        Check(backend->requests.size() == 1, "Rejected intent does not reach backend");
-        Check(settings.RequestUserChange(DesiredPreference::On, UserIntent::SettingsGesture).status ==
-            SubmissionStatus::Accepted, "Explicit enable is accepted");
+        Check(Take(controller).result.state == OsState::Disabled && backend->mutationCalls == 0, "Reading never mutates");
+        Check(controller.RequestUserChange(DesiredPreference::On).status == SubmissionStatus::Accepted, "Enable is accepted");
         backend->Apply(1);
-        Check(Take(settings).result.outcome == Outcome::Applied && backend->state == OsState::Enabled,
-            "Isolated backend enables on gesture");
-        Check(settings.GetSnapshot().savedDesired == DesiredPreference::On,
-            "OS completion does not write preference");
-
-        Check(settings.RequestUserChange(DesiredPreference::Off, UserIntent::SettingsGesture).status ==
-            SubmissionStatus::Accepted, "Explicit disable is accepted");
+        Check(Take(controller).result.outcome == Outcome::Applied && backend->state == OsState::Enabled, "Enable is applied");
+        Check(controller.RequestUserChange(DesiredPreference::Off).status == SubmissionStatus::Accepted, "Disable is accepted");
         backend->Apply(2);
-        Check(Take(settings).result.outcome == Outcome::Applied && backend->state == OsState::Disabled,
-            "Isolated enable/disable round trip is reversible");
-        Check(settings.GetSnapshot().savedDesired == DesiredPreference::On,
-            "Desired remains committed On until persistence succeeds");
-        store.fail = true;
-        Check(!store.Save(DesiredPreference::Off), "Isolated save failure is not success");
-        Check(settings.GetSnapshot().savedDesired == DesiredPreference::On, "Failed save cannot alter committed view");
-        store.fail = false;
-        Check(store.Save(DesiredPreference::Off), "Isolated save succeeds");
-        settings.SetSavedPreference(store.committed);
-        Check(settings.GetSnapshot().savedDesired == DesiredPreference::Off, "Committed preference can be mirrored");
-        Controller reopened(backend, Consumer::SettingsUserActions, store.committed);
-        Check(reopened.GetSnapshot().savedDesired == DesiredPreference::Off &&
-            backend->requests.size() == 3, "Reopen restores saved preference with no OS action");
+        Check(Take(controller).result.outcome == Outcome::Applied && backend->state == OsState::Disabled,
+            "Enable/disable round trip is reversible");
     }
 
     void RepeatedRequestsAndOverrides()
     {
         auto backend = std::make_shared<FakeBackend>();
-        Controller settings(backend, Consumer::SettingsUserActions);
+        Controller settings(backend);
         for (int repeat = 0; repeat != 16; ++repeat)
         {
-            Check(settings.RequestUserChange(DesiredPreference::On, UserIntent::SettingsGesture).status ==
+            Check(settings.RequestUserChange(DesiredPreference::On).status ==
                 SubmissionStatus::Accepted, "Repeated explicit request accepted serially");
             backend->Apply(static_cast<std::size_t>(repeat));
             Check(Take(settings).result.outcome == (repeat == 0 ? Outcome::Applied : Outcome::AlreadyEffective),
@@ -235,7 +192,7 @@ namespace
             for (auto const desired : {DesiredPreference::On, DesiredPreference::Off})
             {
                 auto const index = backend->requests.size();
-                Check(settings.RequestUserChange(desired, UserIntent::SettingsGesture).status ==
+                Check(settings.RequestUserChange(desired).status ==
                     SubmissionStatus::Accepted, "Explicit request observes block");
                 backend->Apply(index);
                 auto const completion = Take(settings);
@@ -251,7 +208,7 @@ namespace
     void BoundedMailboxAndStaleResults()
     {
         auto backend = std::make_shared<FakeBackend>();
-        Controller controller(backend, Consumer::SettingsUserActions);
+        Controller controller(backend);
         auto const first = controller.ReadState();
         Check(first.status == SubmissionStatus::Accepted && first.generation == 1, "First generation admitted");
         for (int i = 0; i != 10000; ++i)
@@ -280,7 +237,7 @@ namespace
     void CancellationAndShutdown()
     {
         auto backend = std::make_shared<FakeBackend>();
-        Controller controller(backend, Consumer::SettingsUserActions, DesiredPreference::On);
+        Controller controller(backend);
         Check(controller.ReadState().status == SubmissionStatus::Accepted, "Cancellation read admitted");
         controller.CancelPending();
         controller.CancelPending();
@@ -291,7 +248,6 @@ namespace
         Check(Take(controller).result.outcome == Outcome::Cancelled &&
             controller.GetSnapshot().lastObservation->result.state == OsState::Unknown,
             "Cancelled late success drops effective state");
-        Check(controller.GetSnapshot().savedDesired == DesiredPreference::On, "Cancel never undoes saved intent");
         Check(controller.ReadState().status == SubmissionStatus::Accepted, "New operation only after terminal callback");
         controller.Shutdown();
         controller.Shutdown();
@@ -300,11 +256,11 @@ namespace
         Check(!controller.TakeCompletion() && controller.GetSnapshot().stopped &&
             !controller.GetSnapshot().pendingGeneration, "Shutdown safely drops late callback/mailbox");
         Check(controller.ReadState().status == SubmissionStatus::Stopped, "Stopped controller accepts no read");
-        Check(controller.RequestUserChange(DesiredPreference::Off, UserIntent::SettingsGesture).status ==
+        Check(controller.RequestUserChange(DesiredPreference::Off).status ==
             SubmissionStatus::Stopped, "Stopped controller accepts no mutation");
 
         {
-            Controller destroyed(backend, Consumer::HostReadOnly);
+            Controller destroyed(backend);
             Check(destroyed.ReadState().status == SubmissionStatus::Accepted, "Destruction read admitted");
         }
         Check(backend->requests[2].operation->cancelCalls == 1, "Destructor requests cancellation");
@@ -315,13 +271,12 @@ namespace
     void FailuresAndInlineCompletion()
     {
         auto backend = std::make_shared<FakeBackend>();
-        Controller controller(backend, Consumer::SettingsUserActions, DesiredPreference::On);
+        Controller controller(backend);
         Check(controller.ReadState().status == SubmissionStatus::Accepted, "Failure read admitted");
         backend->Complete(0, {Outcome::Failed, OsState::Unknown, static_cast<std::int32_t>(0x80070005u)});
         auto const failed = Take(controller);
         Check(failed.result.outcome == Outcome::Failed && failed.result.error == static_cast<std::int32_t>(0x80070005u) &&
             !EffectiveEnabled(failed.result.state), "HRESULT failure is visible, not successful Disabled");
-        Check(controller.GetSnapshot().savedDesired == DesiredPreference::On, "Failure does not rewrite desired");
         backend->throwAllocation = true;
         Check(controller.ReadState().status == SubmissionStatus::Accepted, "Submission allocation failure gets completion");
         auto const allocation = Take(controller);
@@ -338,7 +293,7 @@ namespace
         Check(Take(controller).result.outcome == Outcome::Failed, "Null operation cannot leave controller stuck");
 
         auto otherBackend = std::make_shared<FakeBackend>();
-        Controller second(otherBackend, Consumer::HostReadOnly);
+        Controller second(otherBackend);
         Check(second.ReadState().status == SubmissionStatus::Accepted, "OS-side cancel read admitted");
         otherBackend->Complete(0, {Outcome::Cancelled, OsState::Unknown});
         Check(Take(second).result.outcome == Outcome::Cancelled, "OS cancellation distinct from failure");
@@ -347,7 +302,7 @@ namespace
     void ConcurrentAdmission()
     {
         auto backend = std::make_shared<FakeBackend>();
-        Controller controller(backend, Consumer::HostReadOnly);
+        Controller controller(backend);
         std::atomic<unsigned> accepted{};
         std::array<std::thread, 16> threads;
         for (auto& thread : threads)
@@ -366,7 +321,7 @@ namespace
     void CancellationDuringSubmission()
     {
         auto backend = std::make_shared<FakeBackend>();
-        Controller controller(backend, Consumer::HostReadOnly);
+        Controller controller(backend);
         backend->beforeReturn = [&] { controller.CancelPending(); };
         Check(controller.ReadState().status == SubmissionStatus::Accepted, "Cancel before handle installation accepted");
         Check(backend->requests[0].operation->cancelCalls == 1 &&
@@ -387,7 +342,7 @@ namespace
         UINT32 length{};
         Check(GetCurrentPackageFullName(&length, nullptr) == APPMODEL_ERROR_NO_PACKAGE,
             "Native test must run unpackaged; never mutate real StartupTask state");
-        Controller native(Consumer::HostReadOnly, DesiredPreference::On);
+        Controller native;
         Check(native.ReadState().status == SubmissionStatus::Accepted, "Native read is asynchronous");
         auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
         std::optional<Completion> completion;
@@ -397,7 +352,6 @@ namespace
         Check(completion->result.outcome == Outcome::UnavailableNoPackage &&
             completion->result.state == OsState::UnavailableNoPackage && completion->result.error == 0,
             "Native read reports UnavailableNoPackage without registry fallback");
-        Check(native.GetSnapshot().savedDesired == DesiredPreference::On, "Native read does not act on desired On");
         native.Shutdown();
     }
 }
@@ -405,7 +359,7 @@ namespace
 int main()
 {
     PolicyMatrix();
-    IntentAndSavedPreference();
+    ReadsAndExplicitChanges();
     RepeatedRequestsAndOverrides();
     BoundedMailboxAndStaleResults();
     CancellationAndShutdown();

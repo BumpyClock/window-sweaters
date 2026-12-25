@@ -604,11 +604,8 @@ BOOL CALLBACK FindOwnedHostWindow(HWND window, LPARAM parameter)
     }
 
     wchar_t className[128]{};
-    wchar_t title[256]{};
     GetClassNameW(window, className, static_cast<int>(std::size(className)));
-    GetWindowTextW(window, title, static_cast<int>(std::size(title)));
-    if (std::wstring_view(className) == L"WindowSweaters.Host" &&
-        std::wstring_view(title) == L"Window Sweaters")
+    if (std::wstring_view(className) == L"WindowSweaters.Host")
     {
         search->window = window;
         return FALSE;
@@ -661,17 +658,12 @@ bool RequestOwnedHostCommand(Fixture& fixture, UINT command, const char* eventNa
     }
 
     wchar_t className[128]{};
-    wchar_t title[256]{};
     if (host != nullptr)
-    {
         GetClassNameW(host, className, static_cast<int>(std::size(className)));
-        GetWindowTextW(host, title, static_cast<int>(std::size(title)));
-    }
     const bool ownedHost = host != nullptr &&
         ownerProcessId == fixture.hostProcessId &&
         ownerProcessId == GetProcessId(fixture.hostProcess) &&
-        std::wstring_view(className) == L"WindowSweaters.Host" &&
-        std::wstring_view(title) == L"Window Sweaters";
+        std::wstring_view(className) == L"WindowSweaters.Host";
     const bool posted = ownedHost && PostMessageW(
         host,
         WM_COMMAND,
@@ -686,7 +678,6 @@ bool RequestOwnedHostCommand(Fixture& fixture, UINT command, const char* eventNa
          << ",\"host_pid\":" << ownerProcessId
          << ",\"tracked_host_pid\":" << fixture.hostProcessId
          << ",\"host_class\":" << JsonString(className)
-         << ",\"host_title\":" << JsonString(title)
          << ",\"posted\":" << (posted ? "true" : "false") << '}';
     AppendResult(fixture, json.str());
     UpdateStatus(fixture);
@@ -1362,7 +1353,7 @@ void StartTestHost(Fixture& fixture)
         return;
     }
 
-    const std::wstring hostPath = directory + L"\\WindowSweaters.Host.exe";
+    const std::wstring hostPath = directory + L"\\WindowSweaters.exe";
     const DWORD attributes = GetFileAttributesW(hostPath.c_str());
     if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0)
     {
@@ -1809,7 +1800,7 @@ bool WriteReadyRecord(Fixture& fixture)
          << ",\"dpi\":" << GetDpiForWindow(fixture.target)
          << ",\"result_file\":" << JsonString(fixture.resultFilePath)
          << ",\"host_probe_file\":" << JsonString(fixture.hostProbePath)
-         << ",\"host_sibling\":\"WindowSweaters.Host.exe\""
+         << ",\"host_sibling\":\"WindowSweaters.exe\""
          << ",\"border_width_pixels\":" << kBorderWidth
          << ",\"expected_border_rgb\":[64,190,220]"
          << ",\"expected_target_rgb\":[37,59,79]"

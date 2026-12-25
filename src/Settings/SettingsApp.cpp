@@ -1,11 +1,11 @@
+#include "SettingsThread.h"
 #include "Session.h"
 #include "Preview.h"
 #include "AppsPresentation.h"
-#include "..\Configuration\Pipe.h"
-#include "..\Configuration\Storage.h"
+#include "..\AppIcon.h"
+#include "..\Configuration\Handle.h"
 #include <microsoft.ui.xaml.window.h>
 #include <shobjidl.h>
-#include <sddl.h>
 #undef GetCurrentTime
 #include <winrt/Microsoft.UI.Dispatching.h>
 #include <winrt/Microsoft.UI.Xaml.h>
@@ -25,8 +25,11 @@
 #include <winrt/Windows.Storage.Pickers.h>
 #include <winrt/Windows.Storage.h>
 #include <cstring>
+#include <functional>
 #include <limits>
+#include <mutex>
 #include <optional>
+#include <thread>
 #include <cwchar>
 
 using namespace winrt;
@@ -39,7 +42,7 @@ std::filesystem::path startup_log;
 void StartupDiagnostic(wchar_t const* stage,HRESULT code,std::wstring_view message) noexcept {
     try {
         wchar_t header[160]{};
-        swprintf_s(header,L"WindowSweaters.Settings pid=%lu stage=%s HRESULT=0x%08X ",
+        swprintf_s(header,L"Window Sweaters settings pid=%lu stage=%s HRESULT=0x%08X ",
                    GetCurrentProcessId(),stage,static_cast<unsigned>(code));
         std::wstring line(header); line.append(message.substr(0,4096)); line+=L"\r\n";
         OutputDebugStringW(line.c_str());
@@ -53,14 +56,10 @@ void StartupDiagnostic(wchar_t const* stage,HRESULT code,std::wstring_view messa
                 FILE_SHARE_READ|FILE_SHARE_WRITE,nullptr,OPEN_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr));
             if (file) WriteFile(file.get(),utf8.data(),static_cast<DWORD>(utf8.size()),&written,nullptr);
         }
-    } catch (...) { OutputDebugStringW(L"WindowSweaters.Settings: startup diagnostic could not be recorded.\n"); }
+    } catch (...) { OutputDebugStringW(L"Window Sweaters: settings diagnostic could not be recorded.\n"); }
 }
-void InitializeStartupDiagnostic(settings::Options const& options) noexcept {
+void InitializeStartupDiagnostic(std::filesystem::path const& directory) noexcept {
     try {
-        auto directory=options.test_mode?options.storage_directory:configuration::DefaultStorageDirectory();
-        std::error_code error;
-        std::filesystem::create_directories(directory,error);
-        if (error) return;
         startup_log=directory/L"settings-startup.log";
         configuration::Handle file(CreateFileW(startup_log.c_str(),GENERIC_WRITE,
             FILE_SHARE_READ|FILE_SHARE_WRITE,nullptr,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr));
@@ -77,116 +76,14 @@ Windows::UI::Color ToColor(std::uint32_t argb) {
 std::uint32_t ToArgb(Windows::UI::Color const& color) {
     return (std::uint32_t(color.A)<<24)|(std::uint32_t(color.R)<<16)|(std::uint32_t(color.G)<<8)|color.B;
 }
-constexpr UINT activate_message=WM_APP+41;
-LRESULT CALLBACK ActivationProcedure(HWND window,UINT message,WPARAM wparam,LPARAM lparam) {
-    if (message==activate_message) {
-        auto target=reinterpret_cast<HWND>(GetWindowLongPtrW(window,GWLP_USERDATA));
-        if (IsWindow(target)) { ShowWindow(target,SW_RESTORE); SetForegroundWindow(target); }
-        return 0;
-    }
-    return DefWindowProcW(window,message,wparam,lparam);
-}
-std::wstring ActivationClass(settings::Options const& options) {
-    return L"WindowSweaters.Settings.Activation."+configuration::CurrentIdentity().logon_sid+
-        (options.endpoint_suffix.empty()?L"":L"."+options.endpoint_suffix);
-}
-configuration::Handle OwnSettingsInstance(settings::Options const& options,bool& existing) {
-    auto name=L"Local\\WindowSweaters.Settings."+configuration::CurrentIdentity().logon_sid+
-        (options.endpoint_suffix.empty()?L"":L"."+options.endpoint_suffix);
-    auto sddl=L"D:P(A;;GA;;;"+configuration::CurrentIdentity().logon_sid+L")";
-    PSECURITY_DESCRIPTOR descriptor=nullptr;
-    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(),SDDL_REVISION_1,&descriptor,nullptr))
-        throw std::runtime_error("Cannot create settings single-instance descriptor");
-    SECURITY_ATTRIBUTES security{sizeof(security),descriptor,FALSE};
-    configuration::Handle mutex(CreateMutexExW(&security,name.c_str(),CREATE_MUTEX_INITIAL_OWNER,
-                                               SYNCHRONIZE|MUTEX_MODIFY_STATE));
-    auto error=GetLastError(); LocalFree(descriptor);
-    if (!mutex) throw std::runtime_error("Cannot own settings instance");
-    existing=error==ERROR_ALREADY_EXISTS; return mutex;
-}
-bool ActivateExisting(settings::Options const& options) {
-    auto name=ActivationClass(options);
-    for (unsigned i=0;i<100;++i) {
-        HWND window=FindWindowExW(HWND_MESSAGE,nullptr,name.c_str(),nullptr);
-        if (window) {
-            DWORD pid=0; GetWindowThreadProcessId(window,&pid);
-            configuration::Handle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid));
-            wchar_t image[32768]{}; DWORD length=32768,session=0;
-            if (!process || !QueryFullProcessImageNameW(process.get(),0,image,&length) ||
-                !ProcessIdToSessionId(pid,&session) || session!=configuration::CurrentIdentity().session ||
-                CompareStringOrdinal(image,-1,configuration::SiblingExecutable(L"WindowSweaters.Settings.exe").c_str(),-1,TRUE)!=CSTR_EQUAL)
-                return false;
-            AllowSetForegroundWindow(pid);
-            return PostMessageW(window,activate_message,0,0)!=FALSE;
-        }
-        Sleep(50);
-    }
-    return false;
-}
-struct SettingsApp : ApplicationT<SettingsApp,Markup::IXamlMetadataProvider> {
-    explicit SettingsApp(settings::Options options) : options_(std::move(options)) {
-        UnhandledException([](auto const&,UnhandledExceptionEventArgs const& args) {
-            StartupDiagnostic(L"unhandled-xaml",args.Exception(),args.Message());
-            args.Handled(false);
-        });
-        StartupDiagnostic(L"application",S_OK,L"Native application and XAML metadata provider created.");
-    }
-    Markup::IXamlType GetXamlType(Windows::UI::Xaml::Interop::TypeName const& type) {
-        return MetadataProvider().GetXamlType(type);
-    }
-    Markup::IXamlType GetXamlType(hstring const& name) {
-        return MetadataProvider().GetXamlType(name);
-    }
-    com_array<Markup::XmlnsDefinition> GetXmlnsDefinitions() {
-        return MetadataProvider().GetXmlnsDefinitions();
-    }
-    XamlTypeInfo::XamlControlsXamlMetaDataProvider MetadataProvider() {
-        if (!metadata_) metadata_=XamlTypeInfo::XamlControlsXamlMetaDataProvider{};
-        return metadata_;
-    }
-    void OnLaunched(LaunchActivatedEventArgs const&) {
-        try { Launch(); }
-        catch (hresult_error const& error) {
-            StartupDiagnostic(L"launch-failed",error.code(),error.message()); throw;
-        } catch (std::exception const& error) {
-            StartupDiagnostic(L"launch-failed",E_FAIL,to_hstring(error.what())); throw;
-        }
-    }
-    void Launch() {
-        StartupDiagnostic(L"launch-entered",S_OK,L"Application constructor completed; entering OnLaunched.");
-        window_=Window{}; window_.Title(L"Window Sweaters — Settings");
-        StartupDiagnostic(L"first-window-created",S_OK,L"Native WinUI window created before control resources.");
-        if (options_.startup_probe) {
-            window_.Content(Grid{}); window_.Activate();
-            StartupDiagnostic(L"first-window-activated",S_OK,L"Minimal native window activated before loading control resources.");
-        }
-        MetadataProvider();
-        StartupDiagnostic(L"metadata-ready",S_OK,L"WinUI control metadata provider instantiated.");
-        if (options_.startup_probe) {
-            auto provider=get_strong().as<Markup::IXamlMetadataProvider>();
-            for (auto name:{L"Microsoft.UI.Xaml.Controls.ColorPicker",L"Microsoft.UI.Xaml.Controls.ComboBox",
-                           L"Microsoft.UI.Xaml.Controls.Slider",L"Microsoft.UI.Xaml.Controls.ToggleSwitch"}) {
-                if (!provider.GetXamlType(name)) throw hresult_error(E_FAIL,L"Required WinUI control metadata is missing.");
-            }
-            StartupDiagnostic(L"metadata-probe",S_OK,L"ColorPicker, ComboBox, Slider and ToggleSwitch metadata resolved.");
-        }
-        // Code-only App has no generated InitializeComponent host. Its resource
-        // dictionaries are usable only after composition and OnLaunched begin.
-        StartupDiagnostic(L"resource-construction",S_OK,L"Constructing native XamlControlsResources.");
-        auto controls_resources=XamlControlsResources{};
-        StartupDiagnostic(L"resource-merge",S_OK,L"Merging native XamlControlsResources into Application resources.");
-        Resources().MergedDictionaries().Append(controls_resources);
-        StartupDiagnostic(L"resources",S_OK,L"WinUI control resources loaded.");
+struct SettingsWindow : implements<SettingsWindow,Windows::Foundation::IInspectable> {
+    SettingsWindow(configuration::ConfigurationStore& store,std::function<void()> closed)
+        : session_(store),startup_(session_),on_closed_(std::move(closed)) {}
+    void Open() {
+        window_=Window{}; window_.Title(L"Window Sweaters");
         BuildLayout();
-        StartupDiagnostic(L"controls",S_OK,L"All native appearance controls and preview view constructed.");
+        StartupDiagnostic(L"controls",S_OK,L"Settings controls constructed.");
         auto weak=get_weak();
-        scroll_.Loaded([weak](auto const&,auto const&) {
-            if (auto app=weak.get()) app->Dispatch(L"apps-loaded",[&]{app->QueuePendingApps();});
-        });
-        scroll_.LayoutUpdated([weak](auto const&,auto const&) {
-            if (auto app=weak.get(); app && app->pending_apps_state_)
-                app->Dispatch(L"apps-layout-ready",[&]{app->QueuePendingApps();});
-        });
         scroll_.Unloaded([weak](auto const&,auto const&) {
             if (auto app=weak.get()) app->presentation_ready_=false;
         });
@@ -200,83 +97,72 @@ struct SettingsApp : ApplicationT<SettingsApp,Markup::IXamlMetadataProvider> {
             if (auto app=weak.get(); app && !app->updating_apps_)
                 app->Dispatch(L"apps-default-change",[&]{app->ChangeApps({app->apps_default_.IsOn(),false,{}});});
         });
-        pause_.Toggled([weak](auto const&,auto const&) { if (auto app=weak.get()) app->Change(); });
         startup_toggle_.Toggled([weak](auto const&,auto const&) {
-            if (auto app=weak.get(); app && !app->updating_startup_ && app->startup_)
+            if (auto app=weak.get(); app && !app->updating_startup_)
                 app->Dispatch(L"startup-user-gesture",[&] {
-                    app->startup_->Request(app->draft_.Displayed(),app->startup_toggle_.IsOn()
-                        ? startup::DesiredPreference::On : startup::DesiredPreference::Off,
-                        startup::UserIntent::SettingsGesture);
+                    app->startup_.Request(app->startup_toggle_.IsOn()?startup::DesiredPreference::On:startup::DesiredPreference::Off);
                     app->RenderStartup();
                 });
         });
-        width_.ValueChanged([weak](auto const&,auto const&) { if (auto app=weak.get()) app->Change(); });
-        design_.SelectionChanged([weak](auto const&,auto const&) { if (auto app=weak.get()) app->DesignChanged(); });
-        stitch_.SelectionChanged([weak](auto const&,auto const&) { if (auto app=weak.get()) app->Change(); });
-        material_.SelectionChanged([weak](auto const&,auto const&) { if (auto app=weak.get()) app->Change(); });
-        rows_.ValueChanged([weak](auto const&,auto const&) { if (auto app=weak.get()) app->Change(); });
-        color_.ColorChanged([weak](auto const&,auto const&) {
-            if (auto app=weak.get()) { app->UpdateYarnSummary(); app->Change(); }
+        auto change=[weak](auto const&,auto const&) {
+            if (auto app=weak.get()) app->Dispatch(L"appearance-change",[&]{app->Change();});
+        };
+        pause_.Toggled(change); width_.ValueChanged(change); stitch_.SelectionChanged(change);
+        material_.SelectionChanged(change); rows_.ValueChanged(change); base_override_.Toggled(change);
+        design_.SelectionChanged([weak](auto const&,auto const&) {
+            if (auto app=weak.get()) app->Dispatch(L"design-change",[&]{app->DesignChanged();});
         });
-        base_override_.Toggled([weak](auto const&,auto const&) { if (auto app=weak.get()) app->Change(); });
+        color_.ColorChanged([weak](auto const&,auto const&) {
+            if (auto app=weak.get()) app->Dispatch(L"yarn-change",[&]{app->UpdateYarnSummary(); app->Change();});
+        });
         base_color_.ColorChanged([weak](auto const&,auto const&) {
-            if (auto app=weak.get()) { app->UpdateBaseSummary(); app->Change(); }
+            if (auto app=weak.get()) app->Dispatch(L"base-change",[&]{app->UpdateBaseSummary(); app->Change();});
         });
         root_.SizeChanged([weak](auto const&,SizeChangedEventArgs const& args) {
             if (auto app=weak.get()) app->Dispatch(L"layout-class",[&]{app->ApplyLayoutClass(args.NewSize().Width);});
         });
         reset_.Click([weak](auto const&,auto const&) { if (auto app=weak.get()) app->ConfirmReset(); });
-        window_.Closed([weak](auto const&,auto const&) {
-            if (auto app=weak.get()) {
-                app->closed_=true;
-                if (app->startup_timer_) app->startup_timer_.Stop();
-                if (app->startup_) app->startup_->Stop();
-                app->session_->RequestStop();
-                if (app->apps_session_) app->apps_session_->RequestStop();
-                app->session_->Stop();
-                if (app->apps_session_) app->apps_session_->Stop();
-                app->preview_->Stop();
-                if (app->activation_) { DestroyWindow(app->activation_); app->activation_=nullptr; }
-            }
-        });
-        HWND native=nullptr; window_.as<IWindowNative>()->get_WindowHandle(&native);
+        window_.Closed([weak](auto const&,auto const&) { if (auto app=weak.get()) app->Closed(); });
+        HWND native=nullptr; check_hresult(window_.as<IWindowNative>()->get_WindowHandle(&native));
+        const auto icon=reinterpret_cast<LPARAM>(LoadIconW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDI_WINDOW_SWEATERS)));
+        SendMessageW(native,WM_SETICON,ICON_BIG,icon); SendMessageW(native,WM_SETICON,ICON_SMALL,icon);
         PlaceWindow(native);
-        auto class_name=ActivationClass(options_);
-        WNDCLASSW registration{}; registration.lpfnWndProc=ActivationProcedure;
-        registration.hInstance=GetModuleHandleW(nullptr); registration.lpszClassName=class_name.c_str();
-        if (!RegisterClassW(&registration)) throw std::runtime_error("Cannot register settings activation window");
-        activation_=CreateWindowExW(0,class_name.c_str(),L"",0,0,0,0,0,HWND_MESSAGE,nullptr,registration.hInstance,nullptr);
-        if (!activation_) throw std::runtime_error("Cannot create settings activation window");
-        SetWindowLongPtrW(activation_,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(native));
-        auto dispatcher=make_weak(window_.DispatcherQueue());
-        session_=std::make_unique<settings::Session>(options_,[weak,dispatcher](settings::ConnectionState state) {
-            if (auto queue=dispatcher.get())
-                queue.TryEnqueue([weak,state=std::move(state)] {
-                    if (auto app=weak.get()) app->Dispatch(L"appearance-dispatch",[&]{app->Render(state);});
+        preview_=std::make_unique<settings::Preview>(
+            [weak,dispatcher=window_.DispatcherQueue()](std::shared_ptr<settings::PreviewResult const> result) {
+                dispatcher.TryEnqueue([weak,result=std::move(result)] {
+                    if (auto app=weak.get()) app->Dispatch(L"preview-dispatch",[&]{app->RenderPreview(*result);});
                 });
-        });
-        startup_=std::make_unique<settings::StartupPreferences>(*session_);
-        startup_->Read();
-        startup_timer_=window_.DispatcherQueue().CreateTimer();
-        startup_timer_.Interval(std::chrono::milliseconds(100));
-        startup_timer_.Tick([weak](auto const&,auto const&) {
-            if (auto app=weak.get(); app && !app->closed_)
-                app->Dispatch(L"startup-observation",[&] { app->PollStartup(); });
-        });
-        startup_timer_.Start();
-        apps_session_=std::make_unique<settings::AppsSession>(options_,[weak,dispatcher](settings::AppsConnectionState state) {
-            if (auto queue=dispatcher.get())
-                queue.TryEnqueue([weak,state=std::move(state)] {
-                    if (auto app=weak.get()) app->Dispatch(L"apps-dispatch",[&]{app->RenderApps(state);});
-                });
-        });
-        preview_=std::make_unique<settings::Preview>([weak,dispatcher](std::shared_ptr<settings::PreviewResult const> result) {
-            if (auto queue=dispatcher.get()) queue.TryEnqueue([weak,result=std::move(result)] {
-                if (auto app=weak.get()) app->Dispatch(L"preview-dispatch",[&]{app->RenderPreview(*result);});
             });
-        },settings::Preview::RenderFactory{},options_.storage_directory);
-        EnableControls(false); EnableApps(false); EnableImports(false); window_.Activate();
-        StartupDiagnostic(L"window-activated",S_OK,L"Native settings window activated; awaiting host snapshot.");
+        startup_.Read();
+        Render();
+        timer_=window_.DispatcherQueue().CreateTimer();
+        timer_.Interval(std::chrono::milliseconds(100));
+        timer_.Tick([weak](auto const&,auto const&) {
+            if (auto app=weak.get()) app->Dispatch(L"refresh",[&]{app->Refresh();});
+        });
+        timer_.Start();
+        window_.Activate();
+        StartupDiagnostic(L"window-activated",S_OK,L"Settings window opened.");
+    }
+    void BringForward() {
+        HWND native=nullptr; check_hresult(window_.as<IWindowNative>()->get_WindowHandle(&native));
+        if (IsIconic(native)) ShowWindow(native,SW_RESTORE);
+        window_.Activate(); SetForegroundWindow(native);
+    }
+    void Close() { if (window_ && !closed_) window_.Close(); }
+    void Closed() {
+        if (std::exchange(closed_,true)) return;
+        if (timer_) timer_.Stop();
+        startup_.Stop();
+        session_.Flush();
+        if (preview_) preview_->Stop();
+        on_closed_();
+    }
+    void Refresh() {
+        const bool changed=session_.Poll();
+        PollStartup();
+        if (changed) Render();
+        if (changed || !presentation_ready_) RenderApps();
     }
     void EnableControls(bool enabled) {
         pause_.IsEnabled(enabled); width_.IsEnabled(enabled); design_.IsEnabled(enabled);
@@ -317,7 +203,7 @@ struct SettingsApp : ApplicationT<SettingsApp,Markup::IXamlMetadataProvider> {
         target.Style(styles_.Lookup(box_value(key)).template as<Style>());
     }
     void StyleSecondary(TextBlock const& text) const { ApplyStyle(text,L"WsSecondary"); }
-    Style Builtin(wchar_t const* key) { return Resources().Lookup(box_value(key)).as<Style>(); }
+    Style Builtin(wchar_t const* key) { return Application::Current().Resources().Lookup(box_value(key)).as<Style>(); }
     TextBlock Heading(wchar_t const* text,wchar_t const* style,Automation::Peers::AutomationHeadingLevel level) {
         TextBlock heading; heading.Text(text); heading.Style(Builtin(style)); heading.TextWrapping(TextWrapping::Wrap);
         AutomationProperties::SetHeadingLevel(heading,level); return heading;
@@ -355,17 +241,17 @@ struct SettingsApp : ApplicationT<SettingsApp,Markup::IXamlMetadataProvider> {
     }
     void BuildLayout() {
         LoadStyles();
-        status_=TextBlock{}; status_.Text(L"Connecting to host…"); status_.TextWrapping(TextWrapping::Wrap);
-        AutomationProperties::SetName(status_,L"Connection and saved revision status");
+        status_=TextBlock{}; status_.TextWrapping(TextWrapping::Wrap);
+        AutomationProperties::SetName(status_,L"Save status");
         AutomationProperties::SetLiveSetting(status_,Automation::Peers::AutomationLiveSetting::Polite);
-        reset_=Button{}; reset_.Content(box_value(L"Reset preserved configuration…")); reset_.MinHeight(44);
-        reset_.Visibility(Visibility::Collapsed); AutomationProperties::SetName(reset_,L"Reset preserved configuration");
+        reset_=Button{}; reset_.Content(box_value(L"Reset settings…")); reset_.MinHeight(44);
+        reset_.Visibility(Visibility::Collapsed); AutomationProperties::SetName(reset_,L"Reset settings");
         auto status_panel=Stack(8,{status_,reset_});
 
         preview_image_=Image{}; preview_image_.MaxWidth(528); preview_image_.MaxHeight(268); preview_image_.MinHeight(160);
         preview_image_.Stretch(Media::Stretch::Uniform); preview_image_.HorizontalAlignment(HorizontalAlignment::Center);
-        AutomationProperties::SetName(preview_image_,L"Production knitted border preview");
-        preview_status_=TextBlock{}; preview_status_.Text(L"Production knit preview"); preview_status_.TextWrapping(TextWrapping::Wrap);
+        AutomationProperties::SetName(preview_image_,L"Knitted border preview");
+        preview_status_=TextBlock{}; preview_status_.TextWrapping(TextWrapping::Wrap);
         StyleSecondary(preview_status_);
         pause_=ToggleSwitch{}; pause_.Header(box_value(L"Pause decoration"));
         pause_.OnContent(box_value(L"Paused")); pause_.OffContent(box_value(L"Enabled"));
@@ -415,7 +301,7 @@ struct SettingsApp : ApplicationT<SettingsApp,Markup::IXamlMetadataProvider> {
             plain_group_,rows_label_,rows_,yarn_expander_,base_override_,base_expander_,
             Caption(L"Replaces each app's base yarn and the base yarn above. Other yarns shift to suit your color so every pattern stays readable. Imported PNG charts keep their exact pixels, and a precise application color still wins.")});
 
-        apps_status_=TextBlock{}; apps_status_.Text(L"Loading host-owned application list…");
+        apps_status_=TextBlock{}; apps_status_.Text(L"Loading applications…");
         apps_status_.TextWrapping(TextWrapping::Wrap); StyleSecondary(apps_status_);
         AutomationProperties::SetName(apps_status_,L"Application choices status");
         AutomationProperties::SetLiveSetting(apps_status_,Automation::Peers::AutomationLiveSetting::Polite);
@@ -435,7 +321,7 @@ struct SettingsApp : ApplicationT<SettingsApp,Markup::IXamlMetadataProvider> {
 
         BuildImports();
         rules_save_.Style(Builtin(L"AccentButtonStyle"));
-        personal_summary_=Caption(L"Connecting to host…");
+        personal_summary_=Caption(L"");
         auto personal_header=Stack(2,{Group(L"Personal designs"),personal_summary_});
         auto personal=Stack(16,{
             Caption(L"Rules: executable prefix = #RRGGBB [chart name]. Only verified Windows executable metadata binds rules; unmatched and ambiguous rules remain unbound. No chart means plain knit. PNGs retain their exact yarn colors."),
@@ -525,7 +411,7 @@ struct SettingsApp : ApplicationT<SettingsApp,Markup::IXamlMetadataProvider> {
         expander.Header(header); expander.Content(picker); UpdateColorSummary(picker,swatch,hex,expander,name);
     }
     void BuildImports() {
-        import_status_=TextBlock{}; import_status_.Text(L"Connecting to host…");
+        import_status_=TextBlock{};
         import_status_.TextWrapping(TextWrapping::Wrap);
         AutomationProperties::SetName(import_status_,L"Personal import saved status and errors");
         AutomationProperties::SetLiveSetting(import_status_,Automation::Peers::AutomationLiveSetting::Polite);
@@ -639,8 +525,7 @@ struct SettingsApp : ApplicationT<SettingsApp,Markup::IXamlMetadataProvider> {
         chart_remove_.IsEnabled(actions.manage_chart);
         chart_plain_.Visibility(active.empty()?Visibility::Collapsed:Visibility::Visible);
         chart_plain_.IsEnabled(actions.clear_chart);
-        hstring summary=!rendered_imports_?hstring{L"Imported chart state is unavailable until the host connects."}:
-            active_chart?L"Active imported chart: "+ChartLabel(*active_chart):
+        hstring summary=active_chart?L"Active imported chart: "+ChartLabel(*active_chart):
             active.empty()?hstring{L"No imported chart is active. Plain knit or the current design is in use."}:
             hstring{L"The active imported chart is unavailable."};
         if (chosen_chart && chosen!=active)
@@ -659,9 +544,9 @@ struct SettingsApp : ApplicationT<SettingsApp,Markup::IXamlMetadataProvider> {
         return item?to_string(unbox_value<hstring>(item.as<ComboBoxItem>().Tag())):"";
     }
     void ChangeImport(contracts::ImportMutation mutation) {
-        if (closed_ || !session_) return;
-        if (draft_.Pending() || draft_.Current().pending) {
-            import_status_.Text(L"Another change is still saving. Wait for it to finish, then try again."); return;
+        if (closed_ || presentation_failed_) return;
+        if (pending_chart_) {
+            import_status_.Text(L"Another import is still saving. Wait for it to finish, then try again."); return;
         }
         auto kind=settings::RulesDraft::KindOf(mutation);
         PendingChart chart{settings::ClassifyChartMutation(mutation)};
@@ -671,18 +556,15 @@ struct SettingsApp : ApplicationT<SettingsApp,Markup::IXamlMetadataProvider> {
         else if (auto select=std::get_if<contracts::SelectPng>(&mutation)) chart.id=select->id;
         if (rendered_imports_) chart.before=rendered_imports_->charts;
         chart.choice_revision=chart_choice_revision_;
-        auto generation=session_->Import(draft_.Displayed(),std::move(mutation));
-        if (!generation) { import_status_.Text(L"Import not queued. Refresh the host connection before editing."); return; }
-        import_generation_=generation; rules_draft_.Begin(kind); pending_chart_=std::move(chart);
-        draft_.Begin(generation,draft_.Controls());
-        import_status_.Text(L"Validating and saving on the host…");
+        session_.Submit(std::move(mutation));
+        rules_draft_.Begin(kind); pending_chart_=std::move(chart);
+        import_status_.Text(L"Checking and saving…");
         EnableImports(false);
     }
     fire_and_forget PickImport(unsigned kind) {
         auto lifetime=get_strong();
         try {
-            if (closed_ || picker_pending_ || draft_.Pending() || !draft_.Current().connected) co_return;
-            auto displayed=draft_.Displayed();
+            if (closed_ || picker_pending_ || pending_chart_) co_return;
             auto id=SelectedChart(); auto name=to_string(chart_name_.Text());
             if (kind==2 && id.empty()) { import_status_.Text(L"Select an imported chart to replace explicitly."); co_return; }
             if (kind==1 && name.empty()) { import_status_.Text(L"Enter a semantic chart name before importing."); co_return; }
@@ -694,21 +576,24 @@ struct SettingsApp : ApplicationT<SettingsApp,Markup::IXamlMetadataProvider> {
             auto file=co_await picker.PickSingleFileAsync();
             picker_pending_=false;
             if (closed_) co_return;
-            EnableImports(draft_.Current().connected && !draft_.Pending());
+            EnableImports(CanImport());
             if (!file) co_return;
-            if (displayed.server_instance!=draft_.Displayed().server_instance ||
-                displayed.configuration.revision!=draft_.Displayed().configuration.revision) {
-                import_status_.Text(L"Host changed while the picker was open. Select the file again."); co_return;
-            }
             auto path=std::wstring(file.Path());
             if (kind==0) ChangeImport(contracts::ReadRulesFile{std::move(path)});
             else if (kind==1) ChangeImport(contracts::AddPng{std::move(name),std::move(path)});
             else ChangeImport(contracts::ReplacePng{std::move(id),std::move(path),
                 name.empty()?std::nullopt:std::optional{std::move(name)}});
-        } catch (hresult_error const& error) {
+        } catch (...) {
+            // An exception that leaves fire_and_forget terminates the process.
+            auto message=to_message();
             picker_pending_=false;
-            if (!closed_) { import_status_.Text(L"Local file picker failed: "+error.message()); EnableImports(false); }
+            if (!closed_) Dispatch(L"import-picker-failed",[&] {
+                import_status_.Text(L"The file could not be opened: "+message); EnableImports(CanImport());
+            });
         }
+    }
+    bool CanImport() const {
+        return session_.Health().status==configuration::Status::saved && !pending_chart_;
     }
     void EnableImports(bool enabled) {
         enabled=enabled && !picker_pending_ && !presentation_failed_;
@@ -747,11 +632,11 @@ struct SettingsApp : ApplicationT<SettingsApp,Markup::IXamlMetadataProvider> {
         if (pending.kind==Kind::select) {
             auto const* chart=FindChart(p.charts,pending.id);
             return p.selected_id==pending.id&&chart?L"Using imported chart "+ChartLabel(*chart)+L" in the preview.":
-                hstring{L"The imported chart selection was not retained by the host."};
+                hstring{L"The imported chart selection was not kept."};
         }
         if (pending.kind==Kind::clear)
             return p.selected_id.empty()?L"Imported chart cleared. The selected design resumes: "+design+L".":
-                hstring{L"The host kept an imported chart selected."};
+                hstring{L"An imported chart is still selected."};
         return {};
     }
     static hstring DesignName(contracts::Configuration const& configuration) {
@@ -765,23 +650,23 @@ struct SettingsApp : ApplicationT<SettingsApp,Markup::IXamlMetadataProvider> {
         default: return L"Plain knit";
         }
     }
-    void RenderImports(settings::ConnectionState const& state) {
-        bool settled=import_generation_ && state.settled_edit_generation>=import_generation_;
+    void RenderImports() {
+        auto const& configuration=session_.Committed();
+        auto const& outcome=session_.Outcome(settings::EditKind::imports);
+        const bool saved=outcome.status==configuration::Status::saved;
+        const bool settled=pending_chart_ && !session_.Saving(settings::EditKind::imports);
+        auto const& p=configuration.imports;
         std::string highlight;
         if (settled) {
-            import_generation_=0;
-            bool saved=state.status==contracts::Status::saved;
             rules_draft_.Settle(saved);
-            auto pending=std::exchange(pending_chart_,PendingChart{});
+            auto pending=*std::exchange(pending_chart_,std::nullopt);
+            import_result_=L"";
             if (saved && pending.kind!=settings::ChartMutation::none) {
-                auto const& after=state.configuration.imports;
-                highlight=settings::ChartToHighlight(pending.kind,pending.name,pending.id,pending.before,after.charts,
+                highlight=settings::ChartToHighlight(pending.kind,pending.name,pending.id,pending.before,p.charts,
                     chart_choice_revision_!=pending.choice_revision?settings::ChartSettle::superseded:settings::ChartSettle::saved);
-                import_result_=ChartResult(pending,after,highlight,DesignName(state.configuration));
-                import_result_revision_=state.configuration.revision;
+                import_result_=ChartResult(pending,p,highlight,DesignName(configuration));
             }
         }
-        auto const& p=state.configuration.imports;
         if (!rendered_imports_ || *rendered_imports_!=p) {
             updating_imports_=true;
             if (!rules_draft_.Dirty()) rules_.Text(to_hstring(p.document));
@@ -820,19 +705,19 @@ struct SettingsApp : ApplicationT<SettingsApp,Markup::IXamlMetadataProvider> {
             updating_imports_=true; rules_.Text(to_hstring(p.document)); updating_imports_=false;
         }
         if (!highlight.empty()) { updating_imports_=true; SelectChart(highlight); updating_imports_=false; }
-        EnableImports(state.connected && state.configuration_authoritative && !draft_.Pending() && !state.pending);
-        if (import_generation_ || state.pending) import_status_.Text(L"Validating and saving on the host…");
-        else if (!state.import_failure.reason.empty())
-            import_status_.Text(L"Import rejected: "+to_hstring(state.import_failure.reason)+
-                (state.import_failure.line?L" · line "+std::to_wstring(state.import_failure.line):L"")+
-                L". Previous committed charts and colors remain active.");
-        else if (state.status==contracts::Status::saved) {
-            auto saved=L"Host-owned imports · saved revision "+std::to_wstring(state.configuration.revision);
-            if (!import_result_.empty() && import_result_revision_==state.configuration.revision)
-                import_status_.Text(import_result_+L" ("+hstring(saved)+L")");
-            else import_status_.Text(saved);
-        }
-        else import_status_.Text(state.detail);
+        EnableImports(CanImport());
+        if (pending_chart_) import_status_.Text(L"Checking and saving…");
+        else if (!outcome.import_failure.reason.empty())
+            import_status_.Text(L"Import rejected: "+to_hstring(outcome.import_failure.reason)+
+                (outcome.import_failure.line?L" · line "+std::to_wstring(outcome.import_failure.line):L"")+
+                L". Your saved charts and colors are unchanged.");
+        else if (!saved) import_status_.Text(FailureText(outcome));
+        else import_status_.Text(import_result_);
+    }
+    static hstring FailureText(settings::EditOutcome const& outcome) {
+        return outcome.status==configuration::Status::storage_error?
+            L"Save failed (Win32 error "+to_hstring(static_cast<std::uint32_t>(outcome.error))+L"). Your last saved settings are still in use.":
+            hstring{L"That change could not be saved. Your last saved settings are still in use."};
     }
     void EnableApps(bool enabled) {
         enabled=enabled && presentation_ready_ && !presentation_failed_;
@@ -843,11 +728,9 @@ struct SettingsApp : ApplicationT<SettingsApp,Markup::IXamlMetadataProvider> {
         }
     }
     void ChangeApps(applications::EligibilityMutation mutation) {
-        if (updating_apps_ || !apps_session_ || !presentation_ready_ || presentation_failed_) return;
-        auto generation=apps_draft_.CanEdit()?apps_session_->Change(apps_draft_.Displayed(),mutation):0;
-        if (generation) apps_draft_.Begin(generation,mutation);
-        DrawApps(apps_draft_.Controls());
-        if (generation) { EnableApps(apps_draft_.CanInteract()); apps_status_.Text(L"Saving application choice…"); }
+        if (updating_apps_ || !presentation_ready_) return;
+        session_.Submit(std::move(mutation));
+        RenderApps();
     }
     struct AppRow {
         StackPanel panel{nullptr};
@@ -977,7 +860,7 @@ struct SettingsApp : ApplicationT<SettingsApp,Markup::IXamlMetadataProvider> {
         for (std::size_t index=0;index<snapshot.unavailable.size();++index) {
             auto const& row=snapshot.unavailable[index];
             auto diagnostic=app_diagnostics_[index];
-            auto text=L"Owner metadata unavailable · "+to_hstring(row.window_count)+
+            auto text=L"App details unavailable · "+to_hstring(row.window_count)+
                 L" windows · reason "+to_hstring(static_cast<unsigned>(row.unavailable.reason))+
                 L" · Win32 "+to_hstring(row.unavailable.nativeError)+L" · no mutable application identity";
             if (diagnostic.Text()!=text) { layoutChanged=true; diagnostic.Text(text); }
@@ -1005,78 +888,38 @@ struct SettingsApp : ApplicationT<SettingsApp,Markup::IXamlMetadataProvider> {
         presentation_stage_=L"apps-presented";
         if (!presentation_success_logged_) {
             presentation_success_logged_=true;
-            StartupDiagnostic(presentation_stage_,S_OK,L"First host application snapshot applied to attached native controls.");
+            StartupDiagnostic(presentation_stage_,S_OK,L"Application list shown.");
         }
     }
-    void RenderApps(settings::AppsConnectionState const& state) {
-        if (presentation_failed_ || closed_) return;
+    void RenderApps() {
         if (!presentation_ready_) {
-            settings::RetainApplicationPublication(pending_apps_state_,state);
-            QueuePendingApps(); return;
+            presentation_ready_=settings::ApplicationPresentationReady(scroll_.IsLoaded(),bool(scroll_.XamlRoot()),
+                scroll_.ActualWidth(),scroll_.ActualHeight());
+            if (!presentation_ready_) return;
         }
-        if (closed_ || state.connection.publication_sequence<=apps_draft_.Current().connection.publication_sequence) return;
-        bool changed=apps_draft_.Apply(state);
-        if (changed && (!rendered_apps_ || *rendered_apps_!=apps_draft_.Controls())) DrawApps(apps_draft_.Controls());
-        auto const& connection=apps_draft_.Current().connection;
-        if (changed) {
+        auto const& snapshot=session_.Applications();
+        if (!rendered_apps_ || *rendered_apps_!=snapshot) DrawApps(snapshot);
+        std::vector<applications::AppIdentity> next;
+        for (auto const& row:snapshot.applications) next.push_back(row.identity);
+        if (next!=color_identities_) {
             auto selected=color_app_.SelectedIndex();
             std::optional<applications::AppIdentity> identity;
             if (selected>=0 && static_cast<std::size_t>(selected)<color_identities_.size()) identity=color_identities_[selected];
-            std::vector<applications::AppIdentity> next;
-            for (auto const& row:apps_draft_.Controls().applications) next.push_back(row.identity);
-            if (next!=color_identities_) {
-                color_app_.Items().Clear(); color_identities_=std::move(next);
-                int index=0;
-                for (auto const& row:apps_draft_.Controls().applications) {
-                    color_app_.Items().Append(box_value(row.identity.Key()));
-                    if (identity && *identity==row.identity) color_app_.SelectedIndex(index);
-                    ++index;
-                }
+            color_app_.Items().Clear(); color_identities_=std::move(next);
+            int index=0;
+            for (auto const& known:color_identities_) {
+                color_app_.Items().Append(box_value(known.Key()));
+                if (identity && *identity==known) color_app_.SelectedIndex(index);
+                ++index;
             }
         }
-        EnableApps(apps_draft_.CanInteract());
-        std::wstring status=connection.detail;
-        if (connection.connected) {
-            if (connection.pending || apps_draft_.Pending()) status=L"Saving application choice…";
-            else if (connection.status==contracts::Status::saved)
-                status=L"Host application list · saved revision "+std::to_wstring(connection.configuration.revision);
-            else if (connection.status==contracts::Status::conflict)
-                status=L"Another change won. Application choice was not saved; list refreshed.";
-            else if (connection.status==contracts::Status::storage_error)
-                status=L"Application save failed. Committed choices remain active (Win32 "+std::to_wstring(connection.error)+L").";
-            else if (connection.status==contracts::Status::recovery_required)
-                status=L"Preserved configuration requires explicit recovery below.";
-        }
-        apps_status_.Text(status);
-    }
-    void ApplyPendingApps() {
-        if (closed_ || presentation_failed_ || !pending_apps_state_) return;
-        auto root=scroll_.XamlRoot();
-        if (!settings::ApplicationPresentationReady(scroll_.IsLoaded(),bool(root),scroll_.ActualWidth(),scroll_.ActualHeight())) return;
-        presentation_ready_=true;
-        auto state=std::move(*pending_apps_state_);
-        pending_apps_state_.reset();
-        if (!presentation_admission_logged_) {
-            presentation_admission_logged_=true;
-            StartupDiagnostic(L"apps-presentation-ready",S_OK,L"Loaded XamlRoot and nonzero native layout accept retained host snapshot.");
-        }
-        RenderApps(state);
-    }
-    void QueuePendingApps() {
-        if (closed_ || presentation_failed_ || apps_presentation_queued_ || !pending_apps_state_) return;
-        auto root=scroll_.XamlRoot();
-        if (!settings::ApplicationPresentationReady(scroll_.IsLoaded(),bool(root),scroll_.ActualWidth(),scroll_.ActualHeight())) return;
-        apps_presentation_queued_=true;
-        auto weak=get_weak();
-        if (!window_.DispatcherQueue().TryEnqueue([weak] {
-            if (auto app=weak.get()) {
-                app->apps_presentation_queued_=false;
-                app->Dispatch(L"apps-post-layout-dispatch",[&]{app->ApplyPendingApps();});
-            }
-        })) {
-            apps_presentation_queued_=false;
-            throw hresult_error(E_ABORT,L"Native dispatcher rejected retained Apps presentation.");
-        }
+        EnableApps(session_.Health().status!=configuration::Status::recovery_required);
+        auto const& outcome=session_.Outcome(settings::EditKind::applications);
+        apps_status_.Text(session_.Health().status==configuration::Status::recovery_required?
+                hstring{L"Reset settings before changing applications."}:
+            session_.Saving(settings::EditKind::applications)?hstring{L"Saving application choice…"}:
+            outcome.status!=configuration::Status::saved?FailureText(outcome):
+                hstring{L"Running applications and saved choices."});
     }
     template<class Callback> void Dispatch(wchar_t const* stage,Callback&& callback) noexcept {
         if (closed_ || presentation_failed_) return;
@@ -1088,11 +931,11 @@ struct SettingsApp : ApplicationT<SettingsApp,Markup::IXamlMetadataProvider> {
     void PresentationFailure(HRESULT code,std::wstring_view message) noexcept {
         StartupDiagnostic(presentation_stage_,code,message);
         presentation_failed_=true; updating_apps_=false;
-        pending_apps_state_.reset();
         try {
-            EnableApps(false); EnableControls(false);
-            auto text=L"Native UI update failed · HRESULT "+to_hstring(static_cast<std::uint32_t>(code))+
-                L" · see settings-startup.log for the exact stage and error.";
+            EnableApps(false); EnableControls(false); EnableImports(false);
+            startup_toggle_.IsEnabled(false); reset_.IsEnabled(false);
+            auto text=L"Settings hit a problem · HRESULT "+to_hstring(static_cast<std::uint32_t>(code))+
+                L" · Close and reopen this window to try again. Details are in settings-startup.log.";
             apps_status_.Text(text); status_.Text(text);
         } catch (hresult_error const& error) {
             StartupDiagnostic(L"ui-error-display-failed",error.code(),error.message());
@@ -1100,8 +943,8 @@ struct SettingsApp : ApplicationT<SettingsApp,Markup::IXamlMetadataProvider> {
             StartupDiagnostic(L"ui-error-display-failed",E_FAIL,to_hstring(error.what()));
         }
     }
-    contracts::Configuration Inputs() const {
-        auto configuration=draft_.Displayed().configuration;
+    contracts::AppearanceSettings Inputs() const {
+        contracts::AppearanceSettings configuration;
         configuration.paused=pause_.IsOn(); configuration.border_width_dip=static_cast<float>(width_.Value());
         auto tag=to_string(unbox_value<hstring>(design_.SelectedItem().as<ComboBoxItem>().Tag()));
         configuration.design_selection=tag.empty()?contracts::DesignSelection::plain:
@@ -1115,7 +958,7 @@ struct SettingsApp : ApplicationT<SettingsApp,Markup::IXamlMetadataProvider> {
         return configuration;
     }
     void DesignChanged() {
-        if (updating_ || !session_ || presentation_failed_) return;
+        if (updating_) return;
         auto tag=to_string(unbox_value<hstring>(design_.SelectedItem().as<ComboBoxItem>().Tag()));
         if (auto theme=designs::ws_design_theme_by_id(tag.c_str())) {
             updating_=true; color_.Color(ToColor(theme->base_argb)); updating_=false;
@@ -1123,49 +966,39 @@ struct SettingsApp : ApplicationT<SettingsApp,Markup::IXamlMetadataProvider> {
         Change();
     }
     void Change() {
-        if (updating_ || !session_ || presentation_failed_) return;
-        width_label_.Text(L"Border width: "+to_hstring(width_.Value())+L" DIP");
-        rows_label_.Text(L"Stitch size: "+to_hstring(rows_.Value())+L" rows across the border");
-        EnableControls(draft_.Current().connected&&draft_.Current().status!=contracts::Status::recovery_required);
-        auto configuration=Inputs();
-        auto generation=session_->Change(draft_.Displayed(),configuration);
-        if (!generation) return;
-        draft_.Begin(generation,configuration);
-        rendered_appearance_=configuration;
-        status_.Text(L"Saving change…");
-        preview_configuration_.reset();
-        preview_generation_=preview_->Submit(configuration);
-        preview_status_.Text(L"Unsaved preview · awaiting host validation and save");
+        if (updating_) return;
+        session_.Change(Inputs());
+        RenderAppearance();
     }
     fire_and_forget ConfirmReset() {
         auto lifetime=get_strong();
-        ContentDialog dialog;
-        dialog.XamlRoot(window_.Content().XamlRoot()); dialog.Title(box_value(L"Reset configuration?"));
-        dialog.Content(box_value(L"The original file will be preserved. Appearance, width and pause will reset to defaults."));
-        dialog.PrimaryButtonText(L"Preserve and reset"); dialog.CloseButtonText(L"Cancel");
-        dialog.DefaultButton(ContentDialogButton::Close);
-        auto displayed=draft_.Displayed();
-        if (co_await dialog.ShowAsync()==ContentDialogResult::Primary && !closed_) {
-            auto generation=session_->Reset(displayed);
-            draft_.Begin(generation,draft_.Controls());
+        try {
+            ContentDialog dialog;
+            dialog.XamlRoot(window_.Content().XamlRoot()); dialog.Title(box_value(L"Reset settings?"));
+            dialog.Content(box_value(L"A copy of the original file is kept. Appearance, width and pause return to their defaults."));
+            dialog.PrimaryButtonText(L"Keep a copy and reset"); dialog.CloseButtonText(L"Cancel");
+            dialog.DefaultButton(ContentDialogButton::Close);
+            if (co_await dialog.ShowAsync()==ContentDialogResult::Primary && !closed_ && !presentation_failed_) {
+                session_.Submit(contracts::ResetEdit{});
+                Render();
+            }
+        } catch (...) {
+            // An exception that leaves fire_and_forget terminates the process.
+            PresentationFailure(to_hresult(),to_message());
         }
     }
-    void Render(settings::ConnectionState const& state) {
-        if (closed_) return;
-        auto update=draft_.Apply(state);
-        if (!update.accepted) return;
-        if (startup_) startup_->Observe(state);
-        if (startup_save_generation_ && state.settled_edit_generation>=startup_save_generation_ && !state.pending) {
-            startup_save_notice_=state.status==contracts::Status::saved
-                ? L"Preference saved." : L"Preference was not saved. Windows state was not rolled back.";
-            startup_save_generation_=0;
-        }
+    void Render() {
         RenderStartup();
-        RenderImports(state);
+        RenderImports();
+        RenderAppearance();
+    }
+    void RenderAppearance() {
+        const auto& health=session_.Health();
+        const bool recovery=health.status==configuration::Status::recovery_required;
+        const bool saving=session_.Saving(settings::EditKind::appearance);
         updating_=true;
-        if (update.controls_changed && (!rendered_appearance_ ||
-            !contracts::SameAppearance(*rendered_appearance_,draft_.Controls()))) {
-            auto const& configuration=draft_.Controls();
+        auto const& configuration=session_.Controls();
+        if (!rendered_appearance_ || !contracts::SameAppearance(*rendered_appearance_,configuration)) {
             rendered_appearance_=configuration;
             if (pause_.IsOn()!=configuration.paused) pause_.IsOn(configuration.paused);
             if (width_.Value()!=configuration.border_width_dip) width_.Value(configuration.border_width_dip);
@@ -1191,85 +1024,61 @@ struct SettingsApp : ApplicationT<SettingsApp,Markup::IXamlMetadataProvider> {
             if (ToArgb(base_color_.Color())!=configuration.base_override_argb)
                 base_color_.Color(ToColor(configuration.base_override_argb));
             rows_label_.Text(L"Stitch size: "+to_hstring(configuration.stitch_rows)+L" rows across the border");
-            if (!preview_configuration_ || !contracts::SameAppearance(*preview_configuration_,configuration)) {
-                preview_configuration_=configuration;
-                preview_generation_=preview_->Submit(configuration);
-            }
+            preview_generation_=preview_->Submit(configuration,session_.Catalogue());
         }
-        auto const& configuration=draft_.Controls();
-        hstring preview_label;
-        if (draft_.Pending()) {
-            preview_label=state.connected?L"Unsaved preview · awaiting host validation and save":
-                L"Unsaved preview · host disconnected";
-        } else if (!state.connected) {
-            preview_label=draft_.LastConfirmed()
-                ? L"Last confirmed preview · revision "+to_hstring(configuration.revision)+L" · host disconnected"
-                : L"Default preview · host disconnected";
-        } else if (state.status==contracts::Status::recovery_required || !draft_.LastConfirmed()) {
-            preview_label=L"Default preview · host configuration unavailable";
-        } else {
-            preview_label=L"Committed preview · revision "+to_hstring(configuration.revision);
-        }
+        hstring preview_label=recovery?L"Default preview · your saved settings could not be read":
+            saving?L"Preview · saving…":L"Preview";
         auto const& imported_selection=configuration.imports.selected_id;
         if (!imported_selection.empty()) {
             auto const* chart=FindChart(configuration.imports.charts,imported_selection);
-            preview_label=!chart?preview_label+L" · selected imported chart metadata unavailable":
-                L"Imported "+to_hstring(chart->name)+L" · revision "+to_hstring(chart->revision)+L" · "+preview_label;
+            preview_label=!chart?preview_label+L" · the selected imported chart is unavailable":
+                preview_label+L" · imported chart "+to_hstring(chart->name);
         } else if (configuration.design_selection==contracts::DesignSelection::by_app)
-            preview_label=preview_label+L" · representative Finder palette; actual apps differ";
+            preview_label=preview_label+L" · example app; each app has its own palette";
         else if (configuration.design_selection==contracts::DesignSelection::shared_zigzag)
-            preview_label=preview_label+L" · representative yarn; each app uses its own icon colors";
-        preview_status_.Text(preview_label);
-        bool recovery=state.status==contracts::Status::recovery_required;
-        EnableControls(state.connected&&!recovery);
-        reset_.Visibility(recovery?Visibility::Visible:Visibility::Collapsed); reset_.IsEnabled(state.connected);
-        std::wstring text=state.detail;
-        if (state.connected) {
-            switch (state.status) {
-            case contracts::Status::saved:
-                text=(state.pending||draft_.Pending())?L"Saving…":L"Connected · Saved revision "+std::to_wstring(state.configuration.revision); break;
-            case contracts::Status::conflict: text=L"Another change won. Refreshed from the host; your change was not saved."; break;
-            case contracts::Status::storage_error:
-                text=L"Save failed (Win32 error "+std::to_wstring(state.error)+L"). The last committed settings remain active."; break;
-            case contracts::Status::recovery_required: text=L"Configuration is corrupt or newer. Original data is preserved; reset is explicit."; break;
-            case contracts::Status::wrong_instance: text=L"Host restarted. Old requests were discarded."; break;
-            case contracts::Status::client_expired: text=L"Connection expired. Pending changes were discarded; reconnecting."; break;
-            default: text=L"Change was rejected; saved revision "+std::to_wstring(state.configuration.revision)+L" remains active."; break;
-            }
-        }
-        status_.Text(text); updating_=false;
+            preview_label=preview_label+L" · example yarn; each app uses its own icon colors";
+        if (!preview_failed_) preview_status_.Text(preview_label);
+        EnableControls(!recovery);
+        reset_.Visibility(recovery?Visibility::Visible:Visibility::Collapsed);
+        auto const& outcome=session_.Outcome(settings::EditKind::appearance);
+        status_.Text(saving?hstring{L"Saving…"}:
+            recovery && outcome.status!=configuration::Status::saved?
+                L"Reset failed (Win32 error "+to_hstring(static_cast<std::uint32_t>(outcome.error))+L"). Your settings file has been left untouched.":
+            recovery?hstring{L"Your settings file is damaged or from a newer version. It has been left untouched. Reset to start again with a copy kept."}:
+            outcome.status!=configuration::Status::saved?FailureText(outcome):
+            health.status!=configuration::Status::saved?
+                L"Your settings could not be read (Win32 error "+to_hstring(static_cast<std::uint32_t>(health.error))+L"). Defaults are in use.":
+                hstring{L"All changes saved"});
+        updating_=false;
     }
     void PollStartup() {
-        if (auto update=startup_->Poll()) {
-            if (update->completion.command!=startup::Command::Read) {
-                startup_save_generation_=update->save_generation;
-                startup_save_notice_=update->save_generation?L"Saving preference…":
-                    (update->completion.result.outcome==startup::Outcome::Applied ||
-                        update->completion.result.outcome==startup::Outcome::AlreadyEffective)
-                    ? L"Windows state changed, but the preference was not queued for save."
-                    : L"Windows did not apply the request.";
-            }
-            RenderStartup();
+        const bool saved=startup_saving_ && !session_.Saving(settings::EditKind::startup);
+        if (saved) {
+            startup_saving_=false;
+            startup_notice_=session_.Outcome(settings::EditKind::startup).status==configuration::Status::saved
+                ? L"Preference saved." : L"Preference was not saved. Windows state was not rolled back.";
         }
+        const auto completion=startup_.Poll();
+        if (completion && completion->command!=startup::Command::Read) {
+            startup_saving_=settings::StartupApplied(*completion);
+            startup_notice_=startup_saving_?L"Saving preference…":L"Windows did not apply the request.";
+        }
+        if (completion || saved) RenderStartup();
         const auto now=GetTickCount64();
-        auto snapshot=startup_->Snapshot();
-        if (!snapshot.pendingGeneration && !startup_save_generation_ && now>=startup_next_read_) {
+        if (!startup_.Snapshot().pendingGeneration && !startup_saving_ && now>=startup_next_read_) {
             startup_next_read_=now+5000;
-            startup_->Read();
+            startup_.Read();
         }
     }
     void RenderStartup() {
-        if (!startup_ || closed_) return;
-        auto snapshot=startup_->Snapshot();
+        auto snapshot=startup_.Snapshot();
         auto state=snapshot.lastObservation?snapshot.lastObservation->result.state:startup::OsState::Unknown;
         auto effective=startup::EffectiveEnabled(state);
         updating_startup_=true;
         startup_toggle_.IsOn(effective.value_or(false));
-        auto const& connection=draft_.Current();
-        startup_toggle_.IsEnabled(effective.has_value() && !snapshot.pendingGeneration &&
-            !startup_save_generation_ &&
+        startup_toggle_.IsEnabled(!snapshot.pendingGeneration && !startup_saving_ &&
             (state==startup::OsState::Disabled || state==startup::OsState::Enabled) &&
-            connection.connected && connection.configuration_authoritative && !connection.pending && !draft_.Pending());
+            session_.Health().status==configuration::Status::saved);
         updating_startup_=false;
         std::wstring text;
         switch (state) {
@@ -1282,15 +1091,16 @@ struct SettingsApp : ApplicationT<SettingsApp,Markup::IXamlMetadataProvider> {
         default: text=snapshot.pendingGeneration?L"Checking Windows startup state…":L"Windows startup state is unavailable."; break;
         }
         if (snapshot.pendingGeneration) text+=L" Request pending.";
-        text+=snapshot.savedDesired==startup::DesiredPreference::On?L" Saved preference: on.":L" Saved preference: off.";
-        if (!startup_save_notice_.empty()) text+=L" "+startup_save_notice_;
+        text+=session_.Committed().startup_desired==startup::DesiredPreference::On?L" Saved preference: on.":L" Saved preference: off.";
+        if (!startup_notice_.empty()) text+=L" "+startup_notice_;
         if (snapshot.lastObservation && snapshot.lastObservation->result.error)
             text+=L" HRESULT "+std::to_wstring(snapshot.lastObservation->result.error)+L".";
         startup_status_.Text(text);
     }
     void RenderPreview(settings::PreviewResult const& result) {
-        if (closed_ || result.generation!=preview_generation_) return;
-        if (!result.error.empty()) {
+        if (result.generation!=preview_generation_) return;
+        preview_failed_=!result.error.empty();
+        if (preview_failed_) {
             preview_image_.Source(nullptr); preview_status_.Text(L"Preview failed: "+result.error); return;
         }
         try {
@@ -1306,17 +1116,16 @@ struct SettingsApp : ApplicationT<SettingsApp,Markup::IXamlMetadataProvider> {
             preview_status_.Text(L"Preview bitmap failed: "+error.message());
         } catch (std::exception const&) { preview_status_.Text(L"Preview bitmap dimensions were rejected."); }
     }
-    settings::Options options_;
-    XamlTypeInfo::XamlControlsXamlMetaDataProvider metadata_{nullptr};
+    settings::Session session_;
+    settings::StartupPreferences startup_;
+    std::function<void()> on_closed_;
     Window window_{nullptr};
     ToggleSwitch pause_{nullptr};
     ToggleSwitch startup_toggle_{nullptr};
     TextBlock startup_status_{nullptr};
-    Microsoft::UI::Dispatching::DispatcherQueueTimer startup_timer_{nullptr};
-    std::unique_ptr<settings::StartupPreferences> startup_;
-    std::uint64_t startup_save_generation_{};
-    std::wstring startup_save_notice_;
-    bool updating_startup_{};
+    Microsoft::UI::Dispatching::DispatcherQueueTimer timer_{nullptr};
+    std::wstring startup_notice_;
+    bool updating_startup_{},startup_saving_{};
     std::uint64_t startup_next_read_{};
     Slider width_{nullptr},rows_{nullptr};
     ComboBox design_{nullptr},stitch_{nullptr},material_{nullptr};
@@ -1343,54 +1152,167 @@ struct SettingsApp : ApplicationT<SettingsApp,Markup::IXamlMetadataProvider> {
     std::vector<TextBlock> app_diagnostics_;
     std::optional<contracts::Configuration> rendered_appearance_;
     std::optional<contracts::ApplicationsSnapshot> rendered_apps_;
-    settings::AppsDraftState apps_draft_;
     bool updating_apps_{};
-    bool presentation_ready_{},presentation_failed_{},apps_presentation_queued_{};
-    bool presentation_admission_logged_{},presentation_success_logged_{};
+    bool presentation_ready_{},presentation_failed_{},presentation_success_logged_{};
     wchar_t const* presentation_stage_=L"native-ui";
-    std::optional<settings::AppsConnectionState> pending_apps_state_;
-    HWND activation_=nullptr;
     bool updating_=false;
     bool closed_=false;
-    std::unique_ptr<settings::Session> session_;
-    std::unique_ptr<settings::AppsSession> apps_session_;
     std::unique_ptr<settings::Preview> preview_;
     std::uint64_t preview_generation_=0;
-    std::optional<contracts::Configuration> preview_configuration_;
-    settings::DraftState draft_;
+    bool preview_failed_{};
     TextBox rules_{nullptr},chart_name_{nullptr},app_rgb_{nullptr};
     TextBlock import_status_{nullptr},rule_diagnostics_{nullptr};
     Button rules_save_{nullptr},rules_import_{nullptr},chart_add_{nullptr},chart_select_{nullptr},
         chart_replace_{nullptr},chart_remove_{nullptr},chart_plain_{nullptr},app_color_save_{nullptr};
     TextBlock chart_summary_{nullptr};
-    PendingChart pending_chart_;
+    std::optional<PendingChart> pending_chart_;
     hstring import_result_;
-    std::uint64_t import_result_revision_{},chart_choice_revision_{};
+    std::uint64_t chart_choice_revision_{};
     bool imports_enabled_{};
     ComboBox charts_{nullptr},color_app_{nullptr};
     std::vector<applications::AppIdentity> color_identities_;
     std::optional<contracts::ImportPreferences> rendered_imports_;
-    std::uint64_t import_generation_{};
     bool updating_imports_{},picker_pending_{};
     settings::RulesDraft rules_draft_;
 };
 }
-int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
-    try {
-        auto options=settings::ParseOptions();
-        bool existing=false; auto singleton=OwnSettingsInstance(options,existing);
-        if (existing) return ActivateExisting(options)?0:2;
-        InitializeStartupDiagnostic(options);
-        StartupDiagnostic(L"start",S_OK,L"Starting native settings.");
-        init_apartment(apartment_type::single_threaded);
-        Application::Start([options=std::move(options)](auto&&) { make<SettingsApp>(options); });
-        return 0;
-    } catch (hresult_error const& error) {
-        StartupDiagnostic(L"startup-failed",error.code(),error.message());
-        MessageBoxW(nullptr,error.message().c_str(),L"Window Sweaters settings failed",MB_ICONERROR); return 1;
-    } catch (std::exception const& error) {
-        StartupDiagnostic(L"startup-failed",E_FAIL,to_hstring(error.what()));
-        MessageBoxW(nullptr,L"Settings could not start. Check the native dependencies and companion installation.",
-                    L"Window Sweaters",MB_ICONERROR); return 1;
+namespace window_sweaters::settings {
+struct SettingsThread::Impl {
+    configuration::ConfigurationStore& store;
+    std::filesystem::path log_directory;
+    std::thread thread;
+    std::mutex mutex;
+    Microsoft::UI::Dispatching::DispatcherQueue dispatcher{nullptr};
+    std::function<void()> open,quit;
+    std::optional<HRESULT> failure;
+    bool running=false,stopping=false;
+
+    void Fail(wchar_t const* stage,HRESULT code,std::wstring_view message) noexcept {
+        StartupDiagnostic(stage,code,message);
+        std::lock_guard lock(mutex); failure=code;
     }
+    void Run() noexcept;
+};
+namespace {
+struct SettingsApp : ApplicationT<SettingsApp,Markup::IXamlMetadataProvider> {
+    explicit SettingsApp(SettingsThread::Impl& owner) : owner_(owner) {
+        UnhandledException([this](auto const&,UnhandledExceptionEventArgs const& args) {
+            args.Handled(true);
+            Abandon(L"unhandled-xaml",args.Exception(),args.Message());
+        });
+    }
+    Markup::IXamlType GetXamlType(Windows::UI::Xaml::Interop::TypeName const& type) {
+        return MetadataProvider().GetXamlType(type);
+    }
+    Markup::IXamlType GetXamlType(hstring const& name) {
+        return MetadataProvider().GetXamlType(name);
+    }
+    com_array<Markup::XmlnsDefinition> GetXmlnsDefinitions() {
+        return MetadataProvider().GetXmlnsDefinitions();
+    }
+    XamlTypeInfo::XamlControlsXamlMetaDataProvider MetadataProvider() {
+        if (!metadata_) metadata_=XamlTypeInfo::XamlControlsXamlMetaDataProvider{};
+        return metadata_;
+    }
+    void OnLaunched(LaunchActivatedEventArgs const&) {
+        try {
+            DispatcherShutdownMode(DispatcherShutdownMode::OnExplicitShutdown);
+            MetadataProvider();
+            // A code-only Application can use its resource dictionaries only after OnLaunched begins.
+            Resources().MergedDictionaries().Append(XamlControlsResources{});
+            StartupDiagnostic(L"resources",S_OK,L"WinUI control resources loaded.");
+        } catch (...) {
+            owner_.Fail(L"launch-failed",to_hresult(),to_message());
+            Exit(); return;
+        }
+        {
+            std::lock_guard lock(owner_.mutex);
+            owner_.dispatcher=Microsoft::UI::Dispatching::DispatcherQueue::GetForCurrentThread();
+            owner_.open=[this]{Open();};
+            owner_.quit=[this]{Quit();};
+            if (owner_.stopping) { Exit(); return; }
+        }
+        Open();
+    }
+    void Open() noexcept {
+        try {
+            if (!window_) {
+                window_=make_self<SettingsWindow>(owner_.store,[this]{window_=nullptr;});
+                window_->Open();
+            }
+            if (window_) window_->BringForward();
+        } catch (...) { Abandon(L"open-failed",to_hresult(),to_message()); }
+    }
+    void Quit() noexcept {
+        if (auto window=window_) {
+            try { window->Close(); }
+            catch (...) { StartupDiagnostic(L"close-failed",to_hresult(),to_message()); }
+        }
+        Exit();
+    }
+    void Abandon(wchar_t const* stage,HRESULT code,std::wstring_view message) noexcept {
+        owner_.Fail(stage,code,message);
+        auto window=std::exchange(window_,nullptr);
+        if (!window) return;
+        try { window->Close(); }
+        catch (...) { StartupDiagnostic(L"close-failed",to_hresult(),to_message()); }
+    }
+    SettingsThread::Impl& owner_;
+    XamlTypeInfo::XamlControlsXamlMetaDataProvider metadata_{nullptr};
+    com_ptr<SettingsWindow> window_;
+};
+}
+void SettingsThread::Impl::Run() noexcept {
+    InitializeStartupDiagnostic(log_directory);
+    try {
+        // The self-contained runtime registers its WinRT classes when this library loads.
+        check_pointer(LoadLibraryExW(L"Microsoft.WindowsAppRuntime.dll",nullptr,0));
+        init_apartment(apartment_type::single_threaded);
+        Application::Start([this](auto&&) { make<SettingsApp>(*this); });
+    } catch (...) { Fail(L"startup-failed",to_hresult(),to_message()); }
+    std::lock_guard lock(mutex);
+    dispatcher=nullptr; open={}; quit={}; running=false;
+}
+SettingsThread::SettingsThread(configuration::ConfigurationStore& store,std::filesystem::path log_directory)
+    : impl_(std::make_unique<Impl>(store,std::move(log_directory))) {}
+SettingsThread::~SettingsThread() {
+    Stop();
+    // A thread that did not end still uses the store, which is about to be destroyed.
+    if (impl_->thread.joinable()) TerminateProcess(GetCurrentProcess(),ERROR_TIMEOUT);
+}
+void SettingsThread::Show() noexcept {
+    try {
+        std::lock_guard lock(impl_->mutex);
+        if (impl_->stopping) return;
+        if (impl_->running) {
+            // Until the dispatcher is published, the starting thread is already about to open the window.
+            if (impl_->dispatcher) impl_->dispatcher.TryEnqueue([state=impl_.get()]{ if (state->open) state->open(); });
+            return;
+        }
+        if (impl_->thread.joinable()) impl_->thread.join();
+        impl_->thread=std::thread([state=impl_.get()]{state->Run();});
+        impl_->running=true;
+    } catch (...) { impl_->Fail(L"show-failed",to_hresult(),to_message()); }
+}
+std::optional<HRESULT> SettingsThread::TakeFailure() {
+    std::lock_guard lock(impl_->mutex); return std::exchange(impl_->failure,std::nullopt);
+}
+void SettingsThread::Stop() noexcept {
+    {
+        std::lock_guard lock(impl_->mutex);
+        if (std::exchange(impl_->stopping,true)) return;
+        if (impl_->dispatcher) impl_->dispatcher.TryEnqueue([state=impl_.get()]{ if (state->quit) state->quit(); });
+    }
+    if (!impl_->thread.joinable()) return;
+    // Closing the window can send messages to this thread's windows, so answer them while waiting.
+    auto thread=static_cast<HANDLE>(impl_->thread.native_handle());
+    const auto deadline=GetTickCount64()+5000;
+    for (;;) {
+        const auto now=GetTickCount64();
+        const auto wait=MsgWaitForMultipleObjects(1,&thread,FALSE,now<deadline?static_cast<DWORD>(deadline-now):0,QS_SENDMESSAGE);
+        if (wait==WAIT_OBJECT_0) { impl_->thread.join(); return; }
+        if (wait!=WAIT_OBJECT_0+1) return;
+        MSG message; PeekMessageW(&message,nullptr,0,0,PM_NOREMOVE|PM_QS_SENDMESSAGE);
+    }
+}
 }

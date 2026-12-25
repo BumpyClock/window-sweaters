@@ -1,13 +1,11 @@
 #include "..\..\src\Configuration\Storage.h"
-#include "..\..\src\Configuration\Pipe.h"
-#include "..\..\src\Settings\Session.h"
+#include "..\..\src\Configuration\ConfigurationRecord.h"
+#include "..\..\src\Configuration\ConfigurationStore.h"
 #include "..\..\src\Settings\Preview.h"
 #include "..\..\src\Integration\IconAppearance.h"
 #include "..\..\src\Host\Appearance.h"
 #include "TestSupport.h"
-#include <condition_variable>
 #include <fstream>
-#include <mutex>
 
 namespace {
 using namespace window_sweaters;
@@ -73,10 +71,9 @@ void SaltAndPreview() {
     zigzag.design_selection=DesignSelection::shared_zigzag;
     Check(Valid(zigzag) && PerApplication(zigzag.design_selection) &&
         !PerApplication(DesignSelection::plain),"Shared Zigzag is an explicit fourth semantic selection");
-    Message message; message.configuration=zigzag;
-    Message decoded;
-    Check(Decode(Encode(message),decoded) && decoded.configuration==zigzag,
-        "Shared Zigzag uses the existing bounded 176-byte appearance prefix");
+    Configuration decoded;
+    Check(configuration::DecodeRecord(configuration::EncodeRecord(zigzag),decoded) && decoded==zigzag,
+        "Shared Zigzag survives a record round trip");
     zigzag.design_id="finder";
     Check(!Valid(zigzag),"Shared Zigzag cannot carry a parallel manual catalogue selection");
     zigzag.design_id.clear();
@@ -117,7 +114,7 @@ void Schema3Migration(const std::filesystem::path& root) {
     auto schema3=Bytes(storage.File());
     std::uint32_t frameLength=0;
     for (unsigned i=0;i<4;++i) frameLength|=static_cast<unsigned char>(schema3[12+8+i])<<(8*i);
-    std::size_t offset=12+frame_size;
+    std::size_t offset=12+configuration::record_header_size;
     while (offset<12+frameLength) {
         std::uint32_t tag=0,size=0;
         for (unsigned i=0;i<4;++i) {
@@ -138,11 +135,6 @@ void Schema3Migration(const std::filesystem::path& root) {
     auto loaded=storage.Load();
     Check(loaded.state==configuration::StorageState::ready && loaded.configuration==original &&
         Bytes(storage.File())==unchanged,"Schema3 protocol4 appearance and exclusions migrate in memory without startup rewrite");
-    auto oldWire=Encode(Message{});
-    oldWire[4]=std::byte{4};
-    Message rejectedWire;
-    Check(FrameLength(std::span(oldWire).first(frame_header_size))==0 && !Decode(oldWire,rejectedWire),
-        "Protocol4 is not admitted by the live protocol5 endpoint");
     auto bad=unchanged; Put(bad,12+88,3); WriteRecord(storage.File(),bad);
     const auto invalid=Bytes(storage.File());
     Check(storage.Load().state==configuration::StorageState::corrupt && storage.Save({})!=0 &&
@@ -159,67 +151,21 @@ void Schema3Migration(const std::filesystem::path& root) {
     Check(storage.Save(next)==0 && storage.Load().configuration==next && Bytes(storage.File())[4]==configuration_schema,
         "First successful semantic mutation durably upgrades schema3 to current schema");
 }
-struct Observed {
-    std::mutex mutex;
-    std::condition_variable wake;
-    settings::ConnectionState latest;
-    void Add(settings::ConnectionState state) {
-        std::lock_guard lock(mutex); latest=std::move(state); wake.notify_all();
-    }
-    template<class Predicate> settings::ConnectionState Wait(Predicate predicate) {
-        std::unique_lock lock(mutex);
-        Check(wake.wait_for(lock,std::chrono::seconds(15),[&]{return predicate(latest);}),
-            "Actual Settings Session publishes expected real-pipe state");
-        return latest;
-    }
-};
-void NativeSessionPersistence(const std::filesystem::path& root) {
-    wchar_t executable[32768]{};
-    if (!GetModuleFileNameW(nullptr,executable,32768)) throw std::runtime_error("Cannot identify native peer");
-    const auto directory=root/L"zigzag-session";
-    const auto suffix=L"zigzag-"+std::to_wstring(GetCurrentProcessId());
-    configuration::ConfigurationServer server({directory,suffix,executable}); server.Start();
-    Observed observed;
-    settings::SessionTransport transport;
-    transport.exchange=[&](const Message& request,HANDLE) { return configuration::Exchange(server.Endpoint(),executable,request); };
-    transport.start_host=[] { return false; };
-    settings::Session session({true,directory,suffix},[&](auto state){observed.Add(std::move(state));},transport);
-    auto initial=observed.Wait([](const auto& state){return state.connected && !state.pending && state.configuration_authoritative;});
-    auto intent=initial.configuration;
-    intent.design_selection=DesignSelection::shared_zigzag;
-    const auto generation=session.Change(initial,intent);
-    auto saved=observed.Wait([&](const auto& state){return !state.pending && state.settled_edit_generation>=generation;});
-    Check(saved.status==Status::saved && saved.configuration.revision==1 &&
-        saved.configuration.design_selection==DesignSelection::shared_zigzag &&
-        configuration::Storage(directory).Load().configuration==saved.configuration,
-        "Production Settings Session shared-mode acknowledgment follows the sole writer durable save");
+void ModePersistence(const std::filesystem::path& root) {
+    const auto directory=root/L"zigzag";
+    Configuration saved;
     {
-        configuration::Handle lock(CreateFileW(configuration::Storage(directory).File().c_str(),
-            GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr));
-        Check(bool(lock),"Inject real replacement failure after committed shared Zigzag");
-        auto rejected=saved.configuration; rejected.design_selection=DesignSelection::by_app;
-        const auto failedGeneration=session.Change(saved,rejected);
-        auto failed=observed.Wait([&](const auto& state){return !state.pending && state.settled_edit_generation>=failedGeneration;});
-        Check(failed.status==Status::storage_error && failed.configuration==saved.configuration &&
-            server.Snapshot()==saved.configuration,"Failed mode save keeps the acknowledged Zigzag configuration and reports storage failure");
+        configuration::ConfigurationStore store(directory);
+        auto next=store.Committed().configuration; next.design_selection=DesignSelection::shared_zigzag;
+        saved=SaveAppearance(store,next).configuration;
+        Check(saved.revision==1 && saved.design_selection==DesignSelection::shared_zigzag,"Shared Zigzag is saved");
     }
-    session.Stop(); server.Stop();
-    configuration::ConfigurationServer restart({directory,suffix,executable});
-    Check(restart.Snapshot()==saved.configuration,"Native server restart retains distinct shared mode and all manual controls");
-    restart.Start();
-    Message snapshot; snapshot.client=NewIdentity(); snapshot.request_id=1;
-    auto current=configuration::Exchange(restart.Endpoint(),executable,snapshot);
-    auto command=current; command.operation=Operation::mutate; command.request_id=2;
-    command.configuration.design_selection=DesignSelection::by_app;
-    auto changed=configuration::Exchange(restart.Endpoint(),executable,command);
-    Check(changed.status==Status::saved && changed.configuration.revision==2 &&
-        changed.configuration.design_selection==DesignSelection::by_app &&
-        configuration::Exchange(restart.Endpoint(),executable,command)==changed,
-        "By App remains distinct after restart; mode mutation retries are durable and idempotent");
-    auto stale=command; stale.request_id=3; stale.configuration.design_selection=DesignSelection::shared_zigzag;
-    Check(configuration::Exchange(restart.Endpoint(),executable,stale).status==Status::conflict,
-        "Stale shared-mode intent cannot overwrite a newer By App commit");
-    restart.Stop();
+    configuration::ConfigurationStore store(directory);
+    Check(store.Committed().configuration==saved,"Restart retains the shared mode and all manual controls");
+    auto next=saved; next.design_selection=DesignSelection::by_app;
+    const auto changed=SaveAppearance(store,next);
+    Check(changed.status==configuration::Status::saved && changed.configuration.design_selection==DesignSelection::by_app,
+        "By App remains distinct from Shared Zigzag");
 }
 void BaseOverride(const std::filesystem::path& root) {
     Configuration chosen;
@@ -231,33 +177,33 @@ void BaseOverride(const std::filesystem::path& root) {
     Check(!Valid(translucent),"Translucent base override is rejected");
     translucent.base_override=false;
     Check(!Valid(translucent),"A stored but disabled base override must still be opaque");
-    Message message; message.configuration=chosen; Message decoded;
-    Check(Decode(Encode(message),decoded) && decoded.configuration==chosen,"Base override survives the wire");
-    auto wire=Encode(message);
-    std::size_t offset=frame_size;
+    Configuration decoded;
+    auto record=configuration::EncodeRecord(chosen);
+    Check(configuration::DecodeRecord(record,decoded) && decoded==chosen,"Base override survives a record round trip");
+    std::size_t offset=configuration::record_header_size;
     std::uint32_t tag=0;
-    while (offset<wire.size()) {
+    while (offset<record.size()) {
         tag=0; std::uint32_t size=0;
         for (unsigned i=0;i<4;++i) {
-            tag|=std::to_integer<std::uint32_t>(wire[offset+i])<<(8*i);
-            size|=std::to_integer<std::uint32_t>(wire[offset+4+i])<<(8*i);
+            tag|=std::to_integer<std::uint32_t>(record[offset+i])<<(8*i);
+            size|=std::to_integer<std::uint32_t>(record[offset+4+i])<<(8*i);
         }
         if (tag==9) break;
         offset+=8+size;
     }
-    Check(tag==9,"Base override travels in tagged section 9");
-    auto bad=wire; bad[offset+8]=std::byte{2};
-    Check(!Decode(bad,decoded),"Base override flag above one is rejected");
-    bad=wire; bad.erase(bad.begin()+static_cast<std::ptrdiff_t>(offset),bad.begin()+static_cast<std::ptrdiff_t>(offset+16));
+    Check(tag==9,"Base override is stored in tagged section 9");
+    auto bad=record; bad[offset+8]=std::byte{2};
+    Check(!configuration::DecodeRecord(bad,decoded),"Base override flag above one is rejected");
+    bad=record; bad.erase(bad.begin()+static_cast<std::ptrdiff_t>(offset),bad.begin()+static_cast<std::ptrdiff_t>(offset+16));
     for (unsigned i=0;i<4;++i) bad[8+i]=std::byte((bad.size()>>(8*i))&255);
-    Check(!Decode(bad,decoded),"A current frame without the base override section is rejected");
+    Check(!configuration::DecodeRecord(bad,decoded),"A current frame without the base override section is rejected");
 
     configuration::Storage storage(root/L"base-override");
     Check(storage.Save(chosen)==0 && storage.Load().configuration==chosen,"Base override round-trips through storage");
     auto schema6=Bytes(storage.File());
     std::uint32_t frameLength=0;
     for (unsigned i=0;i<4;++i) frameLength|=static_cast<unsigned char>(schema6[12+8+i])<<(8*i);
-    offset=12+frame_size;
+    offset=12+configuration::record_header_size;
     while (offset<12+frameLength) {
         std::uint32_t size=0; tag=0;
         for (unsigned i=0;i<4;++i) {
@@ -285,7 +231,7 @@ void BaseOverride(const std::filesystem::path& root) {
     Check(storage.Save(next)==0 && storage.Load().configuration==next && Bytes(storage.File())[4]==configuration_schema,
         "First save after a schema6 load writes the current schema with the override");
 
-    Configuration plain; plain.base_override=true; plain.base_override_argb=0xffe86aa0u;
+    Configuration plain; plain.design_selection=DesignSelection::plain; plain.base_override=true; plain.base_override_argb=0xffe86aa0u;
     auto tile=settings::MakeAppearance(plain);
     Check(!tile.chart && tile.baseArgb==0xffe86aa0u,"Plain preview takes the chosen base");
     Configuration original; original.design_selection=DesignSelection::original; original.design_id="finder";
@@ -317,6 +263,6 @@ int RunIconModeTests(const std::filesystem::path& root) {
     SaltAndPreview();
     Schema3Migration(root);
     BaseOverride(root);
-    NativeSessionPersistence(root);
+    ModePersistence(root);
     return static_cast<int>(checks);
 }

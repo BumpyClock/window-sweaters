@@ -12,24 +12,20 @@ The current package identity is required. An unpackaged process returns
 Include `Startup.h`; namespace: `window_sweaters::startup`.
 
 ```cpp
-Controller host(Consumer::HostReadOnly, committedStartupPreference);
-auto submission = host.ReadState();
+Controller startup;
+auto submission = startup.ReadState();
 // Later, on a normal message/timer tick, not a WinEvent callback:
-auto completion = host.TakeCompletion();
-auto view = host.GetSnapshot();
+auto completion = startup.TakeCompletion();
+auto view = startup.GetSnapshot();
 ```
 
-`ReadState()` is asynchronous and observational. Construction, reads,
-`SetSavedPreference()`, launch, and reconnect never request enable/disable.
-Host controllers reject all mutation requests with `ReadOnly`.
-
-In the packaged Settings process, create a separate controller with
-`Consumer::SettingsUserActions`. Only an explicit user's toggle/button handler
-may call:
+`ReadState()` is asynchronous and observational. Construction and reads
+never request enable/disable. Only an explicit user's toggle/button handler in
+Settings may call:
 
 ```cpp
-settings.RequestUserChange(DesiredPreference::On, UserIntent::SettingsGesture);
-settings.RequestUserChange(DesiredPreference::Off, UserIntent::SettingsGesture);
+startup.RequestUserChange(DesiredPreference::On);
+startup.RequestUserChange(DesiredPreference::Off);
 ```
 
 These return `Submission`, not an OS success. Inspect `TakeCompletion()` for
@@ -42,35 +38,24 @@ module mutation, including disable requests. Windows owns those choices.
 If Windows changes ownership during an enable request, its returned state is
 reported, not replaced by the requested state.
 
-`GetSnapshot().savedDesired` represents the consumer's last **committed**
-preference. It is independent of OS effective state. The existing configuration
-owner must persist explicit desired choices through its normal mutation contract
-and call `SetSavedPreference(committedPreference)` after a successful commit.
-There is no preference file, second store, or disk I/O in this module. OS failure,
-OS user/policy blocks, cancellation, and observations do not rewrite that value.
-A saved On plus effective Disabled/DisabledByUser is legitimate; never reconcile
-that mismatch by auto-enabling. Config/IPC/UI integration and durable
-configuration round trips are supplied by the native Settings Session and the
-host's schema-7/protocol-8 mutation contract.
+The saved preference lives only in the configuration store and is independent of
+OS effective state. `settings::StartupPreferences` saves the choice after Windows
+applies it. OS failure, OS user/policy blocks, cancellation, and observations do
+not rewrite that value. A saved On plus effective Disabled/DisabledByUser is
+legitimate; never reconcile that mismatch by auto-enabling.
 
 ### Authorization and Windows semantics
 
 Microsoft documents that packaged desktop `RequestEnableAsync()` has **no**
 UWP consent dialog; the UWP UI-thread requirement does not apply to this
 packaged Win32 module. Therefore a Settings gesture can initiate the request,
-while native OS calls and completions run away from the UI thread. Both
-executables must have identity in the same installed package; lookup uses the
-manifest TaskId, never a hard-coded package family or another application's
-executable. Cross-application Settings-to-Host task lookup needs packaged
-integration qualification; this slice does not claim that evidence.
+while native OS calls and completions run away from the UI thread. The process
+must have package identity; lookup uses the manifest TaskId, never a hard-coded
+package family or another application's executable.
 
-`Consumer` and `UserIntent` are API usage gates, not user authentication or a
-security boundary. Trusted runtime code must only construct the Settings
-consumer/use its gesture marker from an authorized user action. A supplied
-marker does not prove a real user click. The backend seam is for the module and
-isolated tests; production construction exposes no native mutation backend.
-It is not a route for Host mutation. No agent test clicks authorize
-real OS startup changes.
+The backend seam is for the module and isolated tests; production construction
+exposes no native mutation backend. No agent test clicks authorize real OS
+startup changes.
 
 References:
 
@@ -97,7 +82,8 @@ normal application work, not from the window event callback. Configure the
 consumer's polling cadence outside this module.
 An operation-scoped `CoIncrementMTAUsage` cookie keeps the MTA alive between
 lookup/enable callbacks; its matching decrement happens when the native
-operation is destroyed, after its WinRT references are released.
+operation is destroyed, after its WinRT references are released. Windows
+chooses the callback threads and their apartments, so callbacks never initialize COM.
 
 `CancelPending()` requests cancellation once and retains the active slot until
 terminal completion. Cancellation is best effort: Windows can already have
@@ -135,20 +121,14 @@ projection versions. Generated files live in this project's `IntDir`.
 
 Native consumers link `WindowSweaters.Startup.lib`, `windowsapp.lib`, and
 `runtimeobject.lib` plus `ole32.lib` for the MTA lifetime APIs.
-Default CRT is `/MTd` for Debug and `/MT` for Release,
-matching Host. A Settings `/MD[d]` consumer must build this static library into
-separate output/intermediate directories. Settings references
-`WindowSweaters.Startup.Settings.vcxproj`, which imports the shared project with
-`StartupRuntimeLibrary=MultiThreadedDLL` or `MultiThreadedDebugDLL` and a separate
-project GUID. Visual Studio can therefore build both CRT variants in the same
-solution without relying on per-reference property overrides. Do not link one
-CRT variant into another. The public header exposes no WinRT/WinUI types.
+It uses the dynamic CRT (`/MDd` for Debug, `/MD` for Release), like the app. The
+public header exposes no WinRT/WinUI types.
 
-Tests use an in-memory fake startup backend and isolated fake preference store
-for all mutations. The only native call under test is **unpackaged read**;
+Tests use an in-memory fake startup backend for all mutations. The only
+native call under test is **unpackaged read**;
 the executable refuses native qualification if package identity is present.
-They cover the full state/command matrix, desired/effective separation,
-allocation/OS failure, user/policy overrides, idempotent changes, cancellation,
+They cover the full state/command matrix, allocation/OS failure,
+user/policy overrides, idempotent changes, cancellation,
 shutdown, stale/duplicate callbacks, concurrent admission, and finite
 backpressure. No real StartupTask changes, registry edits, settings UI launch,
 package install, Store publication, or startup fallback is tested/performed.

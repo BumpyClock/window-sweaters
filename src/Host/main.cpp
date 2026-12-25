@@ -5,17 +5,20 @@
 #include "Appearance.h"
 #include "..\AppIcon.h"
 #include "..\Geometry\NativeGeometry.h"
-#include "..\Integration\ConfigurationHost.h"
-#include "..\Configuration\Pipe.h"
+#include "..\Integration\ImportedAppearance.h"
+#include "..\Configuration\ConfigurationStore.h"
+#include "..\Configuration\StorageOwnership.h"
 #include "..\Configuration\Storage.h"
+#include "..\Settings\SettingsThread.h"
 #include "..\Visibility\NativeVisibility.h"
 #include "..\Rendering\GraphicsRecovery.h"
 #include "..\IconYarn\WindowsIcon.h"
 
 #include <shellapi.h>
-#include <sddl.h>
-#include <aclapi.h>
 #include <psapi.h>
+#include <appmodel.h>
+#include <winrt/Windows.ApplicationModel.h>
+#include <winrt/Windows.ApplicationModel.Activation.h>
 #include <array>
 #include <cerrno>
 #include <atomic>
@@ -27,6 +30,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <future>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -42,6 +46,7 @@ using window_sweaters::host::OverlayState;
 using namespace window_sweaters::tracking;
 constexpr wchar_t HostClass[] = L"WindowSweaters.Host";
 constexpr UINT TrayMessage = WM_APP + 1;
+constexpr UINT ShowSettingsMessage = WM_APP + 41;
 constexpr UINT QuitCommand = 1001;
 constexpr UINT SettingsCommand = 1002;
 constexpr UINT PauseCommand = 1003;
@@ -52,19 +57,19 @@ constexpr UINT_PTR ConfigurationTimer = 3;
 constexpr UINT_PTR RecoveryTimer = 4;
 constexpr UINT_PTR TrayRetryTimer = 5;
 constexpr wchar_t Usage[] =
-    L"WindowSweaters.Host.exe [--target <decimal-or-0x-HWND>] [--test-mode] [--probe-output <path>]\n"
-    L"  No --target: track supported ordinary application windows.\n"
+    L"WindowSweaters.exe [--target <decimal-or-0x-HWND>] [--test-mode] [--probe-output <path>]\n"
+    L"  No --target: track supported ordinary application windows and open Settings, except at sign-in.\n"
     L"  --target: track only an exact WindowSweaters Fixture lifetime, never an arbitrary app.\n"
-    L"  --test-mode requires a fixture target or explicit preview selections, with isolated storage/IPC.\n"
-    L"  --storage-dir <absolute-path> --endpoint-suffix <safe-name>: test mode only; use both.\n"
-    L"  Without overrides, test mode derives storage/IPC from an owned --probe-output parent.\n"
+    L"  --test-mode requires a fixture target or explicit preview selections, with isolated storage.\n"
+    L"  --storage-dir <absolute-path>: test mode only.\n"
+    L"  Without it, test mode derives storage from an owned --probe-output parent.\n"
     L"  --probe-output requires a fixture/preview target; writes appearance snapshots and action counters.\n"
     L"  --inspect-preview <HWND>: read-only owner metadata and a lifetime-bound selection token.\n"
     L"  --inspect-fixture <HWND>: read-only exact FixtureOnly startup selection diagnostics.\n"
     L"  --preview-target <HWND:PID:birth:fingerprint> (up to two): isolated explicit real-app preview.\n"
-    L"  Preview requires --test-mode, --storage-dir, --endpoint-suffix and --probe-output; no production profile.\n"
-    L"WindowSweaters.Host.exe --integration-contract  (scripted checks; no desktop launch)\n"
-    L"WindowSweaters.Host.exe --help\n";
+    L"  Preview requires --test-mode, --storage-dir and --probe-output; no production profile.\n"
+    L"WindowSweaters.exe --integration-contract  (scripted checks; no desktop launch)\n"
+    L"WindowSweaters.exe --help\n";
 
 std::optional<std::uint64_t> ParseUnsigned(std::wstring_view text) {
     if (text.empty() || text.size()>20 || text[0]<L'0' || text[0]>L'9') return std::nullopt;
@@ -101,7 +106,8 @@ struct Options {
     std::vector<WindowSelection> preview;
     std::optional<WindowIdentity> fixtureIdentity;
     std::filesystem::path probeOutput;
-    window_sweaters::integration::ConfigurationHostOptions configuration;
+    bool testMode{};
+    std::filesystem::path storageDirectory;
 };
 
 class ComApartment final {
@@ -134,8 +140,8 @@ bool ParseOptions(Options& options) {
     bool valid = true;
     for (int index = 1; index < count && valid; ++index) {
         if (std::wcscmp(arguments[index], L"--test-mode") == 0) {
-            valid = !options.configuration.test_mode;
-            options.configuration.test_mode = true;
+            valid = !options.testMode;
+            options.testMode = true;
         } else if (std::wcscmp(arguments[index], L"--help") == 0) {
             options.help = true;
         } else if (std::wcscmp(arguments[index], L"--integration-contract") == 0) {
@@ -172,57 +178,34 @@ bool ParseOptions(Options& options) {
             valid = options.probeOutput.empty() && arguments[index + 1][0] != L'\0';
             if (valid) options.probeOutput = arguments[++index];
         } else if (std::wcscmp(arguments[index], L"--storage-dir") == 0 && index + 1 < count) {
-            valid = options.configuration.storage_directory.empty() && arguments[index + 1][0] != L'\0';
-            if (valid) options.configuration.storage_directory = arguments[++index];
-        } else if (std::wcscmp(arguments[index], L"--endpoint-suffix") == 0 && index + 1 < count) {
-            valid = options.configuration.endpoint_suffix.empty() && arguments[index + 1][0] != L'\0';
-            if (valid) options.configuration.endpoint_suffix = arguments[++index];
+            valid = options.storageDirectory.empty() && arguments[index + 1][0] != L'\0';
+            if (valid) options.storageDirectory = arguments[++index];
         } else {
             valid = false;
         }
     }
     LocalFree(arguments);
     if (options.integrationContract) valid = valid && count == 2;
-    const auto& storage = options.configuration.storage_directory;
-    const auto& suffix = options.configuration.endpoint_suffix;
-    if (!storage.empty() || !suffix.empty()) {
-        valid = valid && options.configuration.test_mode && storage.is_absolute() && !suffix.empty() && suffix.size() <= 48;
-        for (const auto c : suffix)
-            valid = valid && ((c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z') ||
-                (c >= L'0' && c <= L'9') || c == L'-' || c == L'_');
-    }
+    if (!options.storageDirectory.empty())
+        valid = valid && options.testMode && options.storageDirectory.is_absolute();
     if (!options.preview.empty())
-        valid=valid && !options.target && options.configuration.test_mode && !storage.empty() && !suffix.empty() &&
+        valid=valid && !options.target && options.testMode && !options.storageDirectory.empty() &&
             !options.probeOutput.empty() && options.probeOutput.is_absolute();
-    return valid && (!options.configuration.test_mode || options.target || !options.preview.empty())
+    return valid && (!options.testMode || options.target || !options.preview.empty())
         && (options.probeOutput.empty() || options.target || !options.preview.empty());
 }
 
 bool BindFixtureStorage(Options& options) {
-    if (!options.configuration.test_mode || (!options.configuration.storage_directory.empty() && options.preview.empty())) return true;
+    if (!options.testMode || (!options.storageDirectory.empty() && options.preview.empty())) return true;
     if (options.probeOutput.empty()) return false;
     const auto parent = std::filesystem::weakly_canonical(
         std::filesystem::absolute(options.probeOutput).parent_path());
     if (!std::filesystem::is_directory(parent)) return false;
     window_sweaters::configuration::Handle directory(CreateFileW(parent.c_str(), READ_CONTROL, FILE_SHARE_READ | FILE_SHARE_WRITE,
         nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr));
-    if (!directory) return false;
-    PSECURITY_DESCRIPTOR descriptor{};
-    PSID owner{};
-    const auto error = GetSecurityInfo(directory.get(), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION,
-        &owner, nullptr, nullptr, nullptr, &descriptor);
-    wchar_t* ownerSid{};
-    const bool owned = error == ERROR_SUCCESS && owner && ConvertSidToStringSidW(owner, &ownerSid)
-        && window_sweaters::configuration::CurrentIdentity().user_sid == ownerSid;
-    LocalFree(ownerSid);
-    LocalFree(descriptor);
-    if (!owned) return false;
+    if (!directory || !window_sweaters::configuration::OwnedByCurrentUser(directory.get())) return false;
     options.probeOutput = parent / options.probeOutput.filename();
-    if (options.configuration.storage_directory.empty()) {
-        options.configuration.storage_directory = parent / L"fixture-configuration";
-        options.configuration.endpoint_suffix = window_sweaters::configuration::TestEndpointSuffix(
-            options.configuration.storage_directory);
-    }
+    if (options.storageDirectory.empty()) options.storageDirectory = parent / L"fixture-configuration";
     return true;
 }
 
@@ -337,8 +320,7 @@ int InspectFixture(WindowHandle target) {
 }
 
 bool HelperImage(const wchar_t* name, bool fixtureOnly) noexcept {
-    return _wcsicmp(name, L"WindowSweaters.Host.exe") == 0
-        || _wcsicmp(name, L"WindowSweaters.Settings.exe") == 0
+    return _wcsicmp(name, L"WindowSweaters.exe") == 0
         || (!fixtureOnly && (_wcsicmp(name, L"Fixture.exe") == 0
             || _wcsicmp(name, L"TrackingTests.exe") == 0));
 }
@@ -353,30 +335,54 @@ TrackerConfig MakeTrackerConfig(const Options& options) {
         config.selectedTargets = options.preview;
         config.maxTargets = MaximumSelectedTargets;
     }
-    config.excludedClasses = {HostClass, L"WindowSweaters.Overlay", L"WindowSweaters.Settings",
-        L"WindowSweaters.Settings.Activation"};
     return config;
+}
+
+bool StartedAtSignIn() noexcept {
+    UINT32 length{};
+    if (GetCurrentPackageFullName(&length, nullptr) == APPMODEL_ERROR_NO_PACKAGE) return false;
+    try {
+        const auto arguments = winrt::Windows::ApplicationModel::AppInstance::GetActivatedEventArgs();
+        return arguments && arguments.Kind() == winrt::Windows::ApplicationModel::Activation::ActivationKind::StartupTask;
+    } catch (...) {
+        LogError(L"launch reason query", winrt::to_hresult());
+        return false;
+    }
+}
+
+// The running instance titles its hidden window with the storage directory it owns.
+bool ShowRunningSettings(const std::filesystem::path& storage) noexcept {
+    for (unsigned attempt = 0; attempt < 100; ++attempt) {
+        if (const auto window = FindWindowW(HostClass, storage.c_str())) {
+            DWORD process{};
+            GetWindowThreadProcessId(window, &process);
+            AllowSetForegroundWindow(process);
+            return PostMessageW(window, ShowSettingsMessage, 0, 0) != FALSE;
+        }
+        Sleep(50);
+    }
+    return false;
 }
 
 class Host final {
     Host(HINSTANCE instance,const Options& options,
-        window_sweaters::integration::ConfigurationHost& configuration,
-        window_sweaters::configuration::CommittedState owned)
-        : instance_(instance), options_(options), configuration_(configuration),
+        window_sweaters::configuration::ConfigurationStore& store,
+        window_sweaters::configuration::CommittedState owned,
+        window_sweaters::settings::SettingsThread* settings=nullptr)
+        : instance_(instance), options_(options), store_(store), settings_(settings),
           committed_(std::move(owned.configuration)),
           imported_(committed_.imports,std::move(owned.catalogue)),
           appearance_(window_sweaters::host::MakeAppearance(committed_,&imported_)),
           installRoots_(window_sweaters::colorways::QueryWindowsInstallRoots()),
-          renderRevision_(committed_.revision), metadataGate_(committed_.revision) {
-        startup_.SetSavedPreference(committed_.startup_desired);
-    }
+          renderRevision_(committed_.revision), metadataGate_(committed_.revision) {}
 public:
     Host(HINSTANCE instance, const Options& options,
-        window_sweaters::integration::ConfigurationHost& configuration)
-        : Host(instance,options,configuration,configuration.OwnedSnapshot()) {}
+        window_sweaters::configuration::ConfigurationStore& store,
+        window_sweaters::settings::SettingsThread* settings=nullptr)
+        : Host(instance,options,store,store.Committed(),settings) {}
     ~Host() { Shutdown(); }
 
-    HRESULT Initialize() {
+    HRESULT Initialize(const std::filesystem::path& storage) {
         const auto smallIcon = static_cast<HICON>(LoadImageW(instance_, MAKEINTRESOURCEW(IDI_WINDOW_SWEATERS),
             IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED));
         if (!smallIcon) return LastError();
@@ -388,7 +394,7 @@ public:
         if (!windowClass.hIcon) return LastError();
         windowClass.hIconSm = smallIcon;
         if (!RegisterClassExW(&windowClass) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return LastError();
-        window_ = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, HostClass, L"Window Sweaters",
+        window_ = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, HostClass, storage.c_str(),
             WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, instance_, this);
         if (!window_) return LastError();
         taskbarCreated_ = RegisterWindowMessageW(L"TaskbarCreated");
@@ -400,7 +406,6 @@ public:
         tray_.uCallbackMessage = TrayMessage;
         tray_.hIcon = smallIcon;
         wcscpy_s(tray_.szTip, L"Window Sweaters");
-        (void)startup_.ReadState();
         visibility_ = std::make_unique<window_sweaters::visibility::NativeVisibility>(window_);
         const auto visibilityStart = visibility_->Start();
         if (stopped_ || !window_) return E_ABORT;
@@ -448,7 +453,6 @@ public:
         const RECT bounds = entry ? entry->overlay.Bounds() : RECT{};
         const auto stats = tracker_ ? tracker_->Stats() : finalStats_;
         const auto queueStats = queue_ ? queue_->Status() : finalQueueStats_;
-        const auto configurationStatus = configuration_.Status();
         const auto visibilityStats = visibility_ ? visibility_->Stats() : window_sweaters::visibility::NativeStats{};
         const auto iconStats = iconWorker_ ? iconWorker_->Statistics() : finalIconStats_;
         const auto resourceStats=graphics_.Resources().Status();
@@ -493,20 +497,15 @@ public:
             << ", \"tile_resident_cache_bytes\": " << queueStats.residentCacheBytes << ",\n"
             << "  \"tray_added\": " << (trayAdded_ ? "true" : "false")
             << ", \"tray_attempts\": " << trayAttempts_ << ", \"tray_error\": " << trayError_ << ",\n"
-            << "  \"startup_desired\": " << static_cast<unsigned>(committed_.startup_desired)
-            << ", \"startup_os_state\": " << static_cast<unsigned>(startup_.GetSnapshot().lastObservation
-                ? startup_.GetSnapshot().lastObservation->result.state : window_sweaters::startup::OsState::Unknown) << ",\n"
+            << "  \"startup_desired\": " << static_cast<unsigned>(committed_.startup_desired) << ",\n"
             << "  \"creates\": " << counters_.creates << ", \"removes\": " << counters_.removes << ",\n"
             << "  \"geometry_updates\": " << counters_.geometryUpdates << ", \"draws\": " << counters_.draws << ",\n"
             << "  \"pure_moves\": " << counters_.pureMoves << ", \"hides\": " << counters_.hides << ",\n"
             << "  \"shows\": " << counters_.shows << ", \"reorders\": " << counters_.reorders << ",\n"
             << "  \"stale_actions\": " << counters_.staleActions << ", \"placement_failures\": " << counters_.placementFailures << ",\n"
             << "  \"configuration_revision\": " << committed_.revision << ", \"paused\": " << (committed_.paused ? "true" : "false") << ",\n"
-            << "  \"settings_launch_attempts\": " << settingsLaunchAttempts_
-            << ", \"settings_launch_error\": " << configurationStatus.last_launch_error << ",\n"
-            << "  \"settings_launch_pid\": " << configurationStatus.last_launch_pid
-            << ", \"settings_launch_exited\": " << (configurationStatus.last_launch_exited ? "true" : "false")
-            << ", \"settings_launch_exit\": " << configurationStatus.last_launch_exit << ",\n"
+            << "  \"settings_requests\": " << settingsRequests_
+            << ", \"settings_error\": " << settingsError_ << ",\n"
             << "  \"border_width_dip\": " << committed_.border_width_dip << ", \"device_generation\": " << recovery_.Generation() << ",\n"
             << "  \"graphics_recovery_state\": " << static_cast<unsigned>(recovery_.State())
             << ", \"graphics_recovery_error\": " << recovery_.LastError()
@@ -719,6 +718,7 @@ private:
                 case WM_COMMAND:
                     if (host->TrayCommand(LOWORD(wparam))) return 0;
                     break;
+                case ShowSettingsMessage: host->TrayCommand(SettingsCommand); return 0;
                 case TrayMessage:
                     if (LOWORD(lparam) == WM_CONTEXTMENU || LOWORD(lparam) == NIN_SELECT ||
                         LOWORD(lparam) == NIN_KEYSELECT) host->ShowTrayMenu();
@@ -738,7 +738,6 @@ private:
                         host->PollIcons();
                         host->CheckQueue();
                         host->PollVisibility();
-                        (void)host->startup_.TakeCompletion();
                         return 0;
                     }
                     if (wparam == ProbeTimer) {
@@ -768,25 +767,20 @@ private:
     bool TrayCommand(UINT command) {
         if (stopped_) return false;
         if (command == QuitCommand) { Shutdown(); return true; }
-        if (command == SimulateGraphicsFailureCommand && options_.configuration.test_mode) {
+        if (command == SimulateGraphicsFailureCommand && options_.testMode) {
             ++injectedGraphicsFailures_;
             OutputDebugStringW(L"Window Sweaters: fixture injected GPU failure; no driver reset was performed.\n");
             GpuFailure(L"injected fixture graphics failure", DXGI_ERROR_DEVICE_RESET, recovery_.Generation());
             return true;
         }
         if (command == SettingsCommand) {
-            ++settingsLaunchAttempts_;
-            const auto error = configuration_.LaunchSettings();
-            if (error) LogError(L"trusted Settings companion launch", HRESULT_FROM_WIN32(error));
-            else OutputDebugStringW(L"Window Sweaters: trusted Settings process launch accepted; UI readiness is not yet established.\n");
+            ++settingsRequests_;
+            if (settings_) settings_->Show();
             probeDirty_ = true;
             return true;
         }
         if (command == PauseCommand || command == ResumeCommand) {
-            const auto submission = configuration_.SubmitLocal(command == PauseCommand,
-                committed_.border_width_dip, committed_.revision);
-            if (submission.state != window_sweaters::integration::LocalSubmissionState::queued)
-                LogError(L"tray mutation rejected; committed appearance unchanged", HRESULT_FROM_WIN32(ERROR_BUSY));
+            pauseEdits_.push_back(store_.Submit(window_sweaters::contracts::PauseEdit{command == PauseCommand}));
             return true;
         }
         return false;
@@ -819,6 +813,16 @@ private:
             }
         }
     }
+    void NotifySettingsFailure() {
+        if (!trayAdded_) return;
+        tray_.uFlags |= NIF_INFO;
+        tray_.dwInfoFlags = NIIF_WARNING;
+        wcscpy_s(tray_.szInfoTitle, L"Settings closed after a problem");
+        wcscpy_s(tray_.szInfo, L"Your borders are still running. Open Settings again from this icon.");
+        const auto result = NotifyTray(NIM_MODIFY);
+        tray_.uFlags &= ~NIF_INFO;
+        if (FAILED(result)) LogError(L"Settings failure notification", result);
+    }
     void ShowTrayMenu() {
         const HMENU menu = CreatePopupMenu();
         if (!menu) return;
@@ -838,25 +842,26 @@ private:
     }
 
     void PollConfiguration() {
-        const auto launch = configuration_.Status();
-        if (launch.last_launch_pid != observedSettingsPid_ || launch.last_launch_exited != observedSettingsExited_) {
-            observedSettingsPid_ = launch.last_launch_pid;
-            observedSettingsExited_ = launch.last_launch_exited;
+        if (settings_) if (const auto failure = settings_->TakeFailure()) {
+            settingsError_ = *failure;
             probeDirty_ = true;
-            if (launch.last_launch_exited && launch.last_launch_exit != 0)
-                LogError(L"trusted Settings process exited with nonzero status",
-                    static_cast<HRESULT>(launch.last_launch_exit));
+            LogError(L"Settings window", *failure);
+            NotifySettingsFailure();
         }
-        if (launch.pending_local) {
-            const auto drain = configuration_.DrainLocalCompletions();
-            for (const auto& completion : drain.completions)
-                if (completion.result.status != window_sweaters::contracts::Status::saved)
-                    LogError(L"tray save rejected; committed appearance unchanged",
-                        HRESULT_FROM_WIN32(ERROR_WRITE_FAULT));
-        }
-        const auto snapshot = configuration_.PollOwnedSnapshot(committed_.revision);
-        if (!snapshot) return;
-        ApplyConfiguration(snapshot->configuration,snapshot->catalogue);
+        std::erase_if(pauseEdits_, [](auto& edit) {
+            if (edit.wait_for(std::chrono::seconds::zero()) != std::future_status::ready) return false;
+            const auto result = edit.get();
+            if (result.status != window_sweaters::configuration::Status::saved)
+                LogError(L"tray pause save", HRESULT_FROM_WIN32(result.error ? result.error : ERROR_WRITE_FAULT));
+            return true;
+        });
+        TakeCommitted();
+    }
+
+    void TakeCommitted() {
+        if (store_.Revision() == committed_.revision) return;
+        auto next = store_.Committed();
+        ApplyConfiguration(next.configuration,std::move(next.catalogue));
     }
 
     void ApplyConfiguration(const window_sweaters::contracts::Configuration& snapshot,
@@ -866,7 +871,7 @@ private:
             onlyImports.revision=committed_.revision; onlyImports.imports=committed_.imports;
             if (onlyImports==committed_) {
                 auto nextImported=window_sweaters::integration::ImportedAppearance(snapshot.imports,
-                    catalogue?catalogue:configuration_.OwnedSnapshot().catalogue,&imported_);
+                    catalogue?catalogue:store_.Committed().catalogue,&imported_);
                 auto nextAppearance=window_sweaters::host::MakeAppearance(snapshot,&nextImported);
                 for (auto& entry:entries_ | std::views::values) {
                     bool same=false;
@@ -897,7 +902,6 @@ private:
                 PublishApplications(); probeDirty_=true; return;
             }
         }
-        startup_.SetSavedPreference(snapshot.startup_desired);
         if (window_sweaters::contracts::SameAppearance(snapshot,committed_)) {
             const auto previous=committed_.eligibility;
             committed_=snapshot;
@@ -1266,16 +1270,12 @@ private:
             }
             return true;
         }
-        for (unsigned attempt=0;attempt<2;++attempt) {
-            if (configuration_.Revision()==committed_.revision) return true;
-            if (auto snapshot=configuration_.PollOwnedSnapshot(committed_.revision))
-                ApplyConfiguration(snapshot->configuration,snapshot->catalogue);
-        }
-        return configuration_.Revision()==committed_.revision;
+        for (unsigned attempt=0;attempt<2 && store_.Revision()!=committed_.revision;++attempt) TakeCommitted();
+        return store_.Revision()==committed_.revision;
     }
 
     std::uint64_t EligibilityRevision(window_sweaters::applications::AppIdentity const& identity) const {
-        if (!contract_) return configuration_.EligibilityRevision(identity);
+        if (!contract_) return store_.EligibilityRevision(identity);
         auto found=contract_->eligibilityRevisions.find(identity);
         return found==contract_->eligibilityRevisions.end()?0:found->second;
     }
@@ -1377,7 +1377,7 @@ private:
                     window_sweaters::applications::QueryStage::Worker,ERROR_IO_PENDING});
             windows.push_back({*token,std::move(metadata)});
         }
-        configuration_.PublishApplications(std::move(windows));
+        store_.PublishApplications(std::move(windows));
     }
 
     void PollMetadata() {
@@ -2269,14 +2269,15 @@ private:
         visibilityOrder_.clear();
         // Stop invalidates COM authority; keep the object alive until Host destruction.
         if (visibility_) visibility_->Stop();
-        startup_.Shutdown();
         if (window_) { KillTimer(window_, ProbeTimer); KillTimer(window_, ConfigurationTimer); KillTimer(window_, RecoveryTimer); KillTimer(window_,TrayRetryTimer); }
         for (auto& entry : entries_ | std::views::values) {
             Hide(*entry);
             entry->render.Invalidate();
             entry->placementPending = false;
         }
-        configuration_.Quit();
+        // Settings saves its last edits as it closes, so it stops before the store.
+        if (settings_) settings_->Stop();
+        store_.Stop();
         iconGate_.Clear();
         if (iconWorker_) {
             iconWorker_->Stop();
@@ -2321,7 +2322,9 @@ private:
 
     HINSTANCE instance_;
     const Options& options_;
-    window_sweaters::integration::ConfigurationHost& configuration_;
+    window_sweaters::configuration::ConfigurationStore& store_;
+    window_sweaters::settings::SettingsThread* settings_{};
+    std::vector<std::future<window_sweaters::configuration::EditResult>> pauseEdits_;
     window_sweaters::contracts::Configuration committed_;
     window_sweaters::integration::ImportedAppearance imported_;
     window_sweaters::knitting::TileSpec appearance_;
@@ -2359,14 +2362,12 @@ private:
     UINT taskbarCreated_{};
     unsigned trayAttempts_{};
     HRESULT trayError_{};
-    window_sweaters::startup::Controller startup_{window_sweaters::startup::Consumer::HostReadOnly};
     bool probeDirty_{true};
     bool stopped_{};
     bool queueFaulted_{};
     int exitCode_{};
-    std::uint64_t settingsLaunchAttempts_{};
-    DWORD observedSettingsPid_{};
-    bool observedSettingsExited_{};
+    std::uint64_t settingsRequests_{};
+    HRESULT settingsError_{};
 };
 
 template <typename Callback>
@@ -2422,7 +2423,14 @@ void Host::RunConsumerContracts() {
     contract.policy.SetPower(window_sweaters::visibility::PowerState::Awake);
     contract.policy.SetDisplay(window_sweaters::visibility::DisplayState::On);
     Options options;
-    window_sweaters::integration::ConfigurationHost configuration;
+    const auto contractStorage = std::filesystem::current_path()/L"out"/
+        (L"contract-"+std::to_wstring(GetCurrentProcessId()));
+    const Defer removeStorage([&] {std::error_code error; std::filesystem::remove_all(contractStorage,error);});
+    window_sweaters::contracts::Configuration plain;
+    plain.design_selection = window_sweaters::contracts::DesignSelection::plain;
+    require(window_sweaters::configuration::Storage(contractStorage).Save(plain) == ERROR_SUCCESS,
+        "Contract storage starts with plain knit");
+    window_sweaters::configuration::ConfigurationStore configuration(contractStorage);
     Host host(GetModuleHandleW(nullptr), options, configuration);
     host.contract_ = &contract;
     WNDCLASSW registration{};
@@ -2502,26 +2510,20 @@ void Host::RunConsumerContracts() {
         auto path=directory/L"startup.png";
         knitting::SavePng({2,2,8,{0xffe02152u,0xff37d0a6u,0,0xffe02152u}},path.c_str());
         auto file=imports::ImportPngFile(path.native());
-        require(std::holds_alternative<imports::FileImport>(file),"Running-server startup fixture validates its owned PNG");
+        require(std::holds_alternative<imports::FileImport>(file),"Startup fixture validates its owned PNG");
         auto built=imports::BuildCandidate({},imports::AddChart{"startup-literal",std::get<imports::FileImport>(std::move(file)).chart});
-        require(std::holds_alternative<imports::ImportCatalogue>(built),"Running-server startup fixture owns a nonempty catalogue");
+        require(std::holds_alternative<imports::ImportCatalogue>(built),"Startup fixture owns a nonempty catalogue");
         auto catalogue=std::make_shared<const imports::ImportCatalogue>(std::get<imports::ImportCatalogue>(std::move(built)));
         contracts::Configuration initial; initial.revision=7;
         configuration::DescribeCatalogue(initial.imports,*catalogue);
         require(configuration::Storage(directory).Save(initial,catalogue)==ERROR_SUCCESS,
-            "Running-server startup fixture persists its initial revision and catalogue");
-        integration::ConfigurationHost liveConfiguration({true,directory,
-            L"startup-consumer-"+std::to_wstring(GetCurrentProcessId()),{}});
-        require(liveConfiguration.Start().state==integration::HostState::running,
-            "Actual sole-writer ConfigurationHost starts its native server before consumer construction");
-        auto captured=liveConfiguration.OwnedSnapshot();
-        require(liveConfiguration.SubmitLocal(false,24.f,captured.configuration.revision).state==
-            integration::LocalSubmissionState::queued,"Actual server save interleaves after the one owned startup capture");
-        const auto deadline=GetTickCount64()+10000;
-        while (liveConfiguration.Revision()==captured.configuration.revision && GetTickCount64()<deadline) Sleep(1);
-        auto completed=liveConfiguration.DrainLocalCompletions();
-        require(completed.completions.size()==1 && completed.completions[0].result.status==contracts::Status::saved &&
-            completed.current.revision==8,"Actual worker durably advances configuration during consumer startup");
+            "Startup fixture persists its initial revision and catalogue");
+        configuration::ConfigurationStore liveConfiguration(directory);
+        auto captured=liveConfiguration.Committed();
+        auto wider=captured.configuration; wider.border_width_dip=24.f;
+        const auto completed=liveConfiguration.Submit(contracts::AppearanceEdit{captured.configuration,wider}).get();
+        require(captured.configuration.revision==7 && completed.status==configuration::Status::saved &&
+            completed.configuration.revision==8,"Store durably advances configuration during consumer startup");
         Host startup(host.instance_,options,liveConfiguration,std::move(captured));
         const auto target=TargetId{19600,GetCurrentProcessId(),1234,1};
         auto oldToken=applications::TargetToken::FromTarget(target,startup.committed_.revision);
@@ -2535,20 +2537,20 @@ void Host::RunConsumerContracts() {
             SUCCEEDED(startup.queue_->Start(startup.renderRevision_,DeviceGeneration)),
             "Startup consumer has its own hidden native receiver and render queue");
         require(startup.ConfigurationCurrent() && startup.committed_.revision==8 && startup.renderRevision_==8,
-            "Real-server startup poll advances all consumer configuration epochs without another mutation");
+            "Startup poll advances all consumer configuration epochs without another mutation");
         auto currentToken=applications::TargetToken::FromTarget(target,startup.committed_.revision);
         auto currentRequest=startup.metadataGate_.Begin(*currentToken);
         auto metadata=std::make_shared<const applications::MetadataResult>(applications::ResolveMetadata(
             applications::NoPackagedIdentity{},applications::ExecutablePath{L"C:\\PrivateFixtures\\startup.exe"}));
         require(currentRequest && !startup.metadataGate_.Accept({*request,metadata},currentToken) &&
             startup.metadataGate_.Accept({*currentRequest,metadata},currentToken),
-            "Actual running-server startup interleaving retires old metadata and accepts current revision immediately");
+            "Startup save interleaving retires old metadata and accepts current revision immediately");
         Host fresh(host.instance_,options,liveConfiguration);
         auto freshToken=applications::TargetToken::FromTarget(target,fresh.committed_.revision);
         require(fresh.committed_.revision==8 && fresh.renderRevision_==8 && fresh.metadataGate_.Begin(*freshToken),
-            "Public Host constructor obtains one current owned snapshot from the actual running server");
-        startup.Shutdown(); liveConfiguration.Quit();
-        std::puts("PASS: actual running-server startup save interleaving keeps one owned configuration/catalogue/render/metadata snapshot");
+            "Public Host constructor obtains one current owned snapshot from the store");
+        startup.Shutdown(); liveConfiguration.Stop();
+        std::puts("PASS: startup save interleaving keeps one owned configuration/catalogue/render/metadata snapshot");
     }
     std::unordered_map<WindowHandle, AliveWindow> windows;
     auto add = [&](WindowHandle handle) {
@@ -2610,10 +2612,9 @@ void Host::RunConsumerContracts() {
         const auto receiver=host.window_;
         host.ApplyConfiguration(preference);
         require(host.committed_.startup_desired==window_sweaters::startup::DesiredPreference::On &&
-            host.startup_.GetSnapshot().savedDesired==window_sweaters::startup::DesiredPreference::On &&
-            !host.startup_.GetSnapshot().pendingGeneration && host.counters_.draws==draws &&
+            host.counters_.draws==draws &&
             host.recovery_.Generation()==generation && host.window_==receiver,
-            "Startup preference observation uses HostReadOnly without OS mutation, redraw or receiver recreation");
+            "A saved startup preference changes no pixels and recreates no receiver");
     }
     auto change = [&](bool paused, float width) {
         auto snapshot = host.committed_;
@@ -3426,7 +3427,7 @@ void Host::RunConsumerContracts() {
                 if (token.Target().hwnd==20006)
                     return applications::ResolveMetadata(
                         applications::PackagedAumid{L"Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"},
-                        applications::ExecutablePath{L"C:\\PrivateFixtures\\WindowSweaters.Settings.exe"});
+                        applications::ExecutablePath{L"C:\\PrivateFixtures\\WindowSweaters.exe"});
                 if (token.Target().hwnd==20009 && ++changingOwnerQueries>1) return *appB;
                 if (token.Target().hwnd==20010 && ++unavailableOwnerQueries>1)
                     return applications::MetadataResult{applications::MetadataUnavailable{
@@ -3470,7 +3471,7 @@ void Host::RunConsumerContracts() {
             "Old metadata completion is rejected across HWND/PID reuse; only current renewed owner settles off UI thread");
         add(20006); host.PollMetadata(); waitMetadata(20006);
         require(host.entries_.at(20006)->state.excluded && !host.entries_.at(20006)->overlay.Window(),
-            "Verified packaged Settings process alias remains excluded without reducing its persistent identity to a basename");
+            "Verified packaged process alias of this app remains excluded without reducing its persistent identity to a basename");
         auto ownerEnabled=host.committed_; ++ownerEnabled.revision;
         const auto ownerFixtureWidth=ownerEnabled.border_width_dip;
         ownerEnabled.border_width_dip=64.f;
@@ -3795,7 +3796,7 @@ void Host::RunConsumerContracts() {
         "Tile preparation and WIC errors cannot start shared GPU recovery");
     require(host.queue_->Submit(obsoleteRequest) == S_OK, "Queue actual old-generation worker input before injected fault");
     host.entries_.at(10001)->render.pending = obsoleteRequest;
-    options.configuration.test_mode = true;
+    options.testMode = true;
     contract.failDeviceInitializations = 2;
     require(host.TrayCommand(SimulateGraphicsFailureCommand) &&
         host.recovery_.State() == RecoveryState::Recovering &&
@@ -4187,7 +4188,7 @@ void Host::RunConsumerContracts() {
             !pressure.graphics_.Resources().Status().estimatedGpuBytes &&
             !pressure.graphics_.Resources().Status().surfaces && pressure.entries_.empty() && !pressure.queue_ &&
             !pressure.TrayCommand(SettingsCommand),
-            "Quit releases aggregate backing and rejects IPC launches, resource retries and late cached jobs");
+            "Quit releases aggregate backing and rejects Settings requests, resource retries and late cached jobs");
         std::printf("PASS: thirty-two 8192x4096@96DPI width64 offscreen Host targets; CPU peak=%zu GPU-estimate peak=%zu suppressed=%llu\n",
             bounded.peakCpuBytes,bounded.peakEstimatedGpuBytes,static_cast<unsigned long long>(bounded.quotaRejected));
     }
@@ -4244,7 +4245,7 @@ void Host::RunConsumerContracts() {
     struct DisplayMessage { GUID id; DWORD length; DWORD value; } display{GUID_SESSION_DISPLAY_STATUS, sizeof(DWORD), 1};
     host.visibility_->HandleMessage(WM_POWERBROADCAST, PBT_POWERSETTINGCHANGE, reinterpret_cast<LPARAM>(&display));
     host.contract_ = nullptr;
-    host.committed_=configuration.Snapshot();
+    host.committed_=configuration.Committed().configuration;
     if (host.visibility_->Snapshot().MayWork()) {
         desktopManager.reenter = [&] {
             auto* const adapter = host.visibility_.get();
@@ -4291,20 +4292,13 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
             return 5;
         }
         if (options.inspectPreview) return InspectPreview(options.inspectPreview);
-        for (const auto& selected:options.preview) {
-            const auto current=ObservePreviewSelection(selected.hwnd);
-            if (!current || current->identity!=selected.identity) {
-                LogError(L"select exact captured preview window lifetime", E_INVALIDARG);
-                return 3;
-            }
-        }
         if (options.target) {
             FixtureSelectionDiagnostics diagnostic;
             options.fixtureIdentity = SelectFixture(options.target,&diagnostic);
             if (!options.fixtureIdentity) {
                 const auto text=FixtureSelectionJson(reinterpret_cast<WindowHandle>(options.target),false,diagnostic);
                 std::fprintf(stderr,"%s",text.c_str());
-                if (options.configuration.test_mode && !options.probeOutput.empty() && BindFixtureStorage(options)) {
+                if (options.testMode && !options.probeOutput.empty() && BindFixtureStorage(options)) {
                     const auto path=std::filesystem::path(options.probeOutput.wstring()+L".selection.json");
                     std::ofstream output(path,std::ios::binary|std::ios::trunc);
                     output<<text;
@@ -4323,16 +4317,28 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         ComApartment apartment;
         HRESULT result = apartment.Result();
         if (FAILED(result)) { LogError(L"CoInitializeEx", result); return 5; }
-        window_sweaters::integration::ConfigurationHost configuration(options.configuration);
-        const auto status = configuration.Start();
-        if (status.state == window_sweaters::integration::HostState::already_running) return 4;
-        if (status.state != window_sweaters::integration::HostState::running) {
-            LogError(L"configuration binding before decoration", HRESULT_FROM_WIN32(status.error));
-            return status.state == window_sweaters::integration::HostState::invalid_options ? 2 : 5;
+        using window_sweaters::configuration::OwnershipState;
+        const bool signIn = StartedAtSignIn();
+        const auto ownership = window_sweaters::configuration::StorageOwnership::Acquire(options.storageDirectory);
+        if (ownership.State() == OwnershipState::already_running)
+            return !signIn && ShowRunningSettings(ownership.Directory()) ? 0 : 4;
+        if (ownership.State() != OwnershipState::owned) {
+            LogError(L"configuration ownership before decoration", HRESULT_FROM_WIN32(ownership.Error()));
+            return ownership.State() == OwnershipState::invalid_directory ? 2 : 5;
         }
-        Host host(instance, options, configuration);
-        result = host.Initialize();
+        for (const auto& selected:options.preview) {
+            const auto current=ObservePreviewSelection(selected.hwnd);
+            if (!current || current->identity!=selected.identity) {
+                LogError(L"select exact captured preview window lifetime", E_INVALIDARG);
+                return 3;
+            }
+        }
+        window_sweaters::configuration::ConfigurationStore store(ownership.Directory());
+        window_sweaters::settings::SettingsThread settings(store, ownership.Directory());
+        Host host(instance, options, store, &settings);
+        result = host.Initialize(ownership.Directory());
         if (FAILED(result)) { LogError(L"host initialization", result); return 6; }
+        if (!options.testMode && !options.target && !signIn) settings.Show();
         if (!host.WriteProbe()) { LogError(L"--probe-output write", E_FAIL); return 7; }
         return host.Run();
     } catch (const std::exception& error) {

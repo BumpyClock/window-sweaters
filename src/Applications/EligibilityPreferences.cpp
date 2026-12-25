@@ -36,7 +36,7 @@ std::variant<EligibilityPreferences, PreferenceMutationError> EligibilityPrefere
 }
 
 SnapshotResult BuildApplicationSnapshot(const EligibilityPreferences& preferences,
-    std::uint64_t configurationRevision, std::span<const RunningApplicationWindow> windows) {
+    std::span<const RunningApplicationWindow> windows) {
     if (windows.size() > 4096) return SnapshotError::TooManyWindows;
     struct Running {
         ImmutableMetadata metadata;
@@ -48,7 +48,6 @@ SnapshotResult BuildApplicationSnapshot(const EligibilityPreferences& preference
     std::map<tracking::WindowHandle, const RunningApplicationWindow*> observed;
     std::map<ProcessInstance, ImmutableMetadata> processMetadata;
     for (const auto& window : windows) {
-        if (window.token.ConfigurationRevision() != configurationRevision) return SnapshotError::StaleRevision;
         if (!window.metadata) return SnapshotError::MissingMetadata;
         const auto process = window.token.Process();
         const auto hwnd = window.token.Target().hwnd;
@@ -82,7 +81,7 @@ SnapshotResult BuildApplicationSnapshot(const EligibilityPreferences& preference
             ++found->second.windowCount;
         }
     }
-    ApplicationSnapshot snapshot{configurationRevision, {}, {}};
+    ApplicationSnapshot snapshot;
     snapshot.applications.reserve(running.size() + preferences.Exceptions().size());
     for (const auto& [identity, owner] : running) {
         snapshot.applications.push_back({identity, ApplicationPresence::Running, preferences.Allows(identity),

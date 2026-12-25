@@ -27,7 +27,7 @@ enum class MaterialStyle : std::uint32_t { plain, raised };
 struct AppearanceSettings {
     bool paused = false;
     float border_width_dip = default_width_dip;
-    DesignSelection design_selection = DesignSelection::plain;
+    DesignSelection design_selection = DesignSelection::by_app;
     std::string design_id;
     StitchStyle stitch_style = StitchStyle::stockinette;
     MaterialStyle material_style = MaterialStyle::raised;
